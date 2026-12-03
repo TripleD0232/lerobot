@@ -94,7 +94,7 @@ class _FakeDataset:
         self.cleared += 1
 
 
-def _run_session(monkeypatch, keys, num_episodes):
+def _run_session(monkeypatch, keys, num_episodes, no_display=False):
     """Plays one key per run_phase call: 'right', 'left', 'esc' or None (phase timed out)."""
     import argparse
 
@@ -102,9 +102,11 @@ def _run_session(monkeypatch, keys, num_episodes):
 
     events = _events()
     phases = []
+    displays = []
     script = iter(keys)
 
-    def fake_run_phase(robot, events_, processors, teleops, dataset, seconds, task):
+    def fake_run_phase(robot, events_, processors, teleops, dataset, seconds, task, display=True):
+        displays.append(display)
         phases.append(("record" if dataset is not None else "wait", task))
         key = next(script)
         if key == "left":
@@ -116,9 +118,14 @@ def _run_session(monkeypatch, keys, num_episodes):
     monkeypatch.setattr(record_real, "make_default_processors", lambda: None)
     dataset = _FakeDataset()
     args = argparse.Namespace(
-        num_episodes=num_episodes, colors=["red", "green"], task=None, episode_time=60.0
+        num_episodes=num_episodes,
+        colors=["red", "green"],
+        task=None,
+        episode_time=60.0,
+        no_display=no_display,
     )
     saved = record_real.record_session(None, events, [], dataset, args)
+    _run_session.displays = displays
     return saved, dataset, phases
 
 
@@ -189,3 +196,10 @@ def test_dataset_root_defaults_to_hf_cache():
 
     assert dataset_root("jjjff/x", None) == HF_LEROBOT_HOME / "jjjff/x"
     assert dataset_root("jjjff/x", Path("D:/data")) == Path("D:/data")
+
+
+def test_no_display_turns_off_rerun_in_every_phase(monkeypatch):
+    _run_session(monkeypatch, ["right", "right"], num_episodes=1, no_display=True)
+    assert _run_session.displays == [False, False]
+    _run_session(monkeypatch, ["right", "right"], num_episodes=1)
+    assert _run_session.displays == [True, True]

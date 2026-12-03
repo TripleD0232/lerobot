@@ -74,6 +74,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--resume", action="store_true", help="Append to an existing dataset.")
     parser.add_argument("--push", action="store_true", help="Upload to the Hub (private) at the end.")
+    parser.add_argument(
+        "--no-display",
+        action="store_true",
+        help="No Rerun camera view (lighter loop if it can't keep 30 Hz).",
+    )
     return parser.parse_args()
 
 
@@ -151,11 +156,11 @@ def clear_flags(events: dict) -> None:
     events["rerecord_episode"] = False
 
 
-def wait_for_start(robot, events, processors, teleops, task: str) -> None:
+def wait_for_start(robot, events, processors, teleops, task: str, display: bool = True) -> None:
     """Teleop without recording until Right arrow (start) or Esc (quit); Left arrow is ignored here."""
     while not events["stop_recording"]:
         clear_flags(events)
-        run_phase(robot, events, processors, teleops, None, WAIT_FOREVER_S, task)
+        run_phase(robot, events, processors, teleops, None, WAIT_FOREVER_S, task, display)
         if not events["rerecord_episode"]:
             return
 
@@ -163,6 +168,7 @@ def wait_for_start(robot, events, processors, teleops, task: str) -> None:
 def record_session(robot, events, teleops, dataset, args) -> int:
     """Records up to args.num_episodes episodes, each started by a key press; returns how many were saved."""
     processors = make_default_processors()
+    display = not args.no_display
     recorded = 0
     while recorded < args.num_episodes and not events["stop_recording"]:
         index = dataset.meta.total_episodes
@@ -170,13 +176,13 @@ def record_session(robot, events, teleops, dataset, args) -> int:
         print()
         print(f"===== Next: episode {index} ({recorded + 1}/{args.num_episodes}): {task} =====")
         print("Set up the scene (teleop works). Press RIGHT ARROW to start recording, ESC to quit.")
-        wait_for_start(robot, events, processors, teleops, task)
+        wait_for_start(robot, events, processors, teleops, task, display)
         if events["stop_recording"]:
             break
 
         clear_flags(events)
         print(f"RECORDING: {task}  (RIGHT = finish and save, LEFT = discard, max {args.episode_time:.0f}s)")
-        run_phase(robot, events, processors, teleops, dataset, args.episode_time, task)
+        run_phase(robot, events, processors, teleops, dataset, args.episode_time, task, display)
 
         if after_episode(events) == "discard":
             dataset.clear_episode_buffer()
@@ -204,7 +210,8 @@ def main():
     dataset = open_dataset(robot, args)
     print(f"Dataset {args.repo_id} at {dataset.root}: {dataset.meta.total_episodes} episodes so far")
     listener, events = init_keyboard_listener()
-    init_rerun(session_name="lekiwi_record_real")
+    if not args.no_display:
+        init_rerun(session_name="lekiwi_record_real")
 
     recorded = 0
     try:

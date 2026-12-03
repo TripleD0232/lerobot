@@ -42,18 +42,28 @@ SIM_REPO_ID = "rll/lekiwi_grab_cube_sim"
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Record LeKiwi cube-grasp demonstrations (real or sim).")
     add_target_args(parser)
-    parser.add_argument("--leader-port", default=LEADER_PORT, help=f"Leader arm port (default: {LEADER_PORT}).")
-    parser.add_argument("--repo-id", default=None, help=f"Dataset id (default: {REAL_REPO_ID} / {SIM_REPO_ID}).")
+    parser.add_argument(
+        "--leader-port", default=LEADER_PORT, help=f"Leader arm port (default: {LEADER_PORT})."
+    )
+    parser.add_argument(
+        "--repo-id", default=None, help=f"Dataset id (default: {REAL_REPO_ID} / {SIM_REPO_ID})."
+    )
     parser.add_argument("--root", type=Path, default=None, help="Dataset folder (default: HF cache).")
     parser.add_argument("--task", default="Grab the cube", help="Task description stored with every frame.")
     parser.add_argument("--num-episodes", type=int, default=50)
     parser.add_argument("--episode-time", type=float, default=20.0, help="Seconds per episode.")
-    parser.add_argument("--reset-time", type=float, default=10.0, help="Seconds to reset the scene between episodes.")
-    parser.add_argument("--push", action="store_true", help="Upload the dataset to the Hugging Face Hub at the end.")
+    parser.add_argument(
+        "--reset-time", type=float, default=10.0, help="Seconds to reset the scene between episodes."
+    )
+    parser.add_argument(
+        "--push", action="store_true", help="Upload the dataset to the Hugging Face Hub at the end."
+    )
     return parser.parse_args()
 
 
-def run_phase(robot, events, processors, teleops, dataset, seconds: float, task: str) -> None:
+def run_phase(
+    robot, events, processors, teleops, dataset, seconds: float, task: str, display: bool = True
+) -> None:
     teleop_action_processor, robot_action_processor, robot_observation_processor = processors
     record_loop(
         robot=robot,
@@ -66,7 +76,7 @@ def run_phase(robot, events, processors, teleops, dataset, seconds: float, task:
         teleop=teleops,
         control_time_s=seconds,
         single_task=task,
-        display_data=True,
+        display_data=display,
     )
 
 
@@ -119,7 +129,9 @@ def main():
     leader_arm = SO101Leader(SO101LeaderConfig(port=args.leader_port, id=LEADER_ID))
     keyboard = KeyboardTeleop(KeyboardTeleopConfig(id=KEYBOARD_ID))
     dataset = create_dataset(robot, repo_id, args.root)
-    print(f"Recording {args.num_episodes} episodes of {args.episode_time:.0f}s from {remote_ip} into {dataset.root}")
+    print(
+        f"Recording {args.num_episodes} episodes of {args.episode_time:.0f}s from {remote_ip} into {dataset.root}"
+    )
 
     robot.connect()
     leader_arm.connect()
