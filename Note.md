@@ -3,5 +3,6 @@ python -m lerobot.robots.lekiwi.lekiwi_host --robot.id=rll_lekiwi --host.connect
 
 
 PC:
-python examples/lekiwi/record_real.py --task "Grab the cube" --ip 192.168.0.17 --repo-id jjjff/lekiwi_grab_cube_real_test0
+python examples/lekiwi/record_real.py --ip 192.168.0.17 --repo-id jjjff/lekiwi_grab_cube_real_test0
+# own menu: --tasks "Grab the red cube" "Grab the blue cube" "Put the cube in the basket"
 

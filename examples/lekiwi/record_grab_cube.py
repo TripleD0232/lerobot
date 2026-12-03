@@ -80,7 +80,7 @@ def run_phase(
     )
 
 
-def create_dataset(robot: LeKiwiClient, repo_id: str, root: Path | None) -> LeRobotDataset:
+def create_dataset(robot: LeKiwiClient, repo_id: str, root: Path | None, **kwargs) -> LeRobotDataset:
     features = {
         **hw_to_dataset_features(robot.action_features, ACTION),
         **hw_to_dataset_features(robot.observation_features, OBS_STR),
@@ -93,6 +93,7 @@ def create_dataset(robot: LeKiwiClient, repo_id: str, root: Path | None) -> LeRo
         robot_type=robot.name,
         use_videos=True,
         image_writer_threads=4,
+        **kwargs,
     )
 
 
