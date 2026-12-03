@@ -36,4 +36,4 @@ def test_ip_and_sim_are_mutually_exclusive():
 
 def test_camera_shapes_match_host():
     assert (CAMERAS["front"].height, CAMERAS["front"].width) == (480, 640)
-    assert (CAMERAS["wrist"].height, CAMERAS["wrist"].width) == (640, 480)
+    assert (CAMERAS["wrist"].height, CAMERAS["wrist"].width) == (480, 640)

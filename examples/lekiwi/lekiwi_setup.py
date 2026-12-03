@@ -22,7 +22,7 @@ KEYBOARD_ID = "my_laptop_keyboard"
 # the client only uses names and shapes, but the paths are kept in sync for clarity.
 CAMERAS = {
     "front": OpenCVCameraConfig(
-        index_or_path=Path("/dev/video2"),
+        index_or_path=Path("/dev/video0"),
         fps=30,
         width=640,
         height=480,
@@ -30,21 +30,21 @@ CAMERAS = {
         rotation=Cv2Rotation.NO_ROTATION,
     ),
     "wrist": OpenCVCameraConfig(
-        index_or_path=Path("/dev/video0"),
+        index_or_path=Path("/dev/video2"),
         fps=30,
-        width=480,
-        height=640,
+        width=640,
+        height=480,
         fourcc="MJPG",
-        rotation=Cv2Rotation.ROTATE_90,
+        rotation=Cv2Rotation.NO_ROTATION,
     ),
 }
 
 HOST_COMMAND = (
     "python -m lerobot.robots.lekiwi.lekiwi_host --robot.id=rll_lekiwi --host.connection_time_s=3600 "
-    "--robot.cameras='{\"front\": {\"type\": \"opencv\", \"index_or_path\": \"/dev/video2\", \"width\": 640, "
+    "--robot.cameras='{\"front\": {\"type\": \"opencv\", \"index_or_path\": \"/dev/video0\", \"width\": 640, "
     "\"height\": 480, \"fps\": 30, \"fourcc\": \"MJPG\", \"rotation\": 0}, \"wrist\": {\"type\": \"opencv\", "
-    "\"index_or_path\": \"/dev/video0\", \"width\": 480, \"height\": 640, \"fps\": 30, \"fourcc\": \"MJPG\", "
-    "\"rotation\": 90}}'"
+    "\"index_or_path\": \"/dev/video2\", \"width\": 640, \"height\": 480, \"fps\": 30, \"fourcc\": \"MJPG\", "
+    "\"rotation\": 0}}'"
 )
 
 
