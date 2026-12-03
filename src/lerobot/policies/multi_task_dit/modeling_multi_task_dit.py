@@ -68,6 +68,17 @@ from ..utils import populate_queues
 # -- Policy --
 
 
+def _resize_images(images: Tensor, size: tuple[int, int]) -> Tensor:
+    """Bilinear resize of the last two dims of a (..., C, H, W) tensor; no-op if already `size`."""
+    if tuple(images.shape[-2:]) == tuple(size):
+        return images
+    flat = images.reshape(-1, *images.shape[-3:])
+    resized = torchvision.transforms.functional.resize(
+        flat, list(size), interpolation=torchvision.transforms.InterpolationMode.BILINEAR, antialias=True
+    )
+    return resized.reshape(*images.shape[:-2], *resized.shape[-2:])
+
+
 class MultiTaskDiTPolicy(PreTrainedPolicy):
     config_class = MultiTaskDiTConfig
     name = "multi_task_dit"
@@ -176,7 +187,11 @@ class MultiTaskDiTPolicy(PreTrainedPolicy):
         """Prepare batch by stacking image features if needed."""
         if self.config.image_features:
             batch = dict(batch)  # shallow copy to avoid modifying original
-            batch[OBS_IMAGES] = torch.stack([batch[key] for key in self.config.image_features], dim=-4)
+            images = [batch[key] for key in self.config.image_features]
+            if self.config.image_resize_shape is not None:
+                # Resize per camera before stacking, so cameras may have different resolutions.
+                images = [_resize_images(img, self.config.image_resize_shape) for img in images]
+            batch[OBS_IMAGES] = torch.stack(images, dim=-4)
 
         return batch
 
@@ -208,6 +223,21 @@ class MultiTaskDiTPolicy(PreTrainedPolicy):
         return loss, None
 
 
+def _untie_parameter_storage(module: nn.Module) -> nn.Module:
+    """Give every parameter its own memory.
+
+    Some checkpoints (e.g. openai/clip-vit-base-patch32 with transformers 5) load q/k/v as views of one
+    fused buffer, which safetensors refuses to load into when the policy is restored.
+    """
+    seen: set[int] = set()
+    for param in module.parameters():
+        ptr = param.untyped_storage().data_ptr()
+        if ptr in seen or param.untyped_storage().nbytes() != param.numel() * param.element_size():
+            param.data = param.data.clone()
+        seen.add(param.untyped_storage().data_ptr())
+    return module
+
+
 # -- Observation Encoders --
 
 
@@ -217,7 +247,7 @@ class CLIPVisionEncoder(nn.Module):
     def __init__(self, model_name: str, compile_model: bool = False, compile_mode: str | None = None):
         super().__init__()
         self.model_name = model_name
-        self.model = CLIPVisionModel.from_pretrained(self.model_name)
+        self.model = _untie_parameter_storage(CLIPVisionModel.from_pretrained(self.model_name))
         self.num_non_spatial_tokens = 1
         self.embed_dim = self.model.config.hidden_size
         if compile_model:
@@ -249,7 +279,7 @@ class CLIPTextEncoder(nn.Module):
         super().__init__()
         self.model_name = model_name
         self.projection_dim = projection_dim
-        self.text_encoder = CLIPTextModel.from_pretrained(model_name)
+        self.text_encoder = _untie_parameter_storage(CLIPTextModel.from_pretrained(model_name))
 
         for param in self.text_encoder.parameters():
             param.requires_grad = False

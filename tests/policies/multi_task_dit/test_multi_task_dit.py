@@ -681,3 +681,83 @@ def test_multi_task_dit_compiled_policy_save_and_load(tmp_path):
     # The eager reload is the reference: the compiled policy and the compiled reload must match it.
     torch.testing.assert_close(losses[0], losses[2], rtol=1e-5, atol=1e-5)
     torch.testing.assert_close(losses[1], losses[2], rtol=1e-5, atol=1e-5)
+
+
+def _mixed_camera_config(image_resize_shape: tuple[int, int] | None) -> MultiTaskDiTConfig:
+    """Two cameras with different raw shapes: landscape 'front' and portrait 'wrist'."""
+    config = MultiTaskDiTConfig(
+        input_features={
+            OBS_STATE: PolicyFeature(type=FeatureType.STATE, shape=(6,)),
+            f"{OBS_IMAGES}.front": PolicyFeature(type=FeatureType.VISUAL, shape=(3, 96, 128)),
+            f"{OBS_IMAGES}.wrist": PolicyFeature(type=FeatureType.VISUAL, shape=(3, 128, 96)),
+        },
+        output_features={ACTION: PolicyFeature(type=FeatureType.ACTION, shape=(6,))},
+        n_obs_steps=2,
+        horizon=16,
+        n_action_steps=8,
+        hidden_dim=128,
+        num_layers=2,
+        num_heads=4,
+        image_resize_shape=image_resize_shape,
+        image_crop_shape=(224, 224) if image_resize_shape else None,
+    )
+    config.validate_features()
+    return config
+
+
+def test_multi_task_dit_mixed_camera_shapes_require_resize():
+    with pytest.raises(ValueError, match="image_resize_shape"):
+        _mixed_camera_config(image_resize_shape=None)
+
+
+def test_multi_task_dit_mixed_camera_shapes_train_and_infer():
+    config = _mixed_camera_config(image_resize_shape=(240, 240))
+    config.normalization_mapping = {
+        "VISUAL": NormalizationMode.IDENTITY,
+        "STATE": NormalizationMode.IDENTITY,
+        "ACTION": NormalizationMode.IDENTITY,
+    }
+    preprocessor, _ = make_multi_task_dit_pre_post_processors(config=config, dataset_stats=None)
+    policy = MultiTaskDiTPolicy(config=config)
+    policy.to(config.device)
+    policy.train()
+    train_batch = preprocessor(
+        {
+            OBS_STATE: torch.randn(2, 2, 6),
+            f"{OBS_IMAGES}.front": torch.rand(2, 2, 3, 96, 128),
+            f"{OBS_IMAGES}.wrist": torch.rand(2, 2, 3, 128, 96),
+            ACTION: torch.randn(2, 16, 6),
+            "task": ["grab the red cube"] * 2,
+        }
+    )
+    loss, _ = policy.forward(train_batch)
+    loss.backward()
+    assert torch.isfinite(loss)
+
+    policy.eval()
+    policy.reset()
+    obs = preprocessor(
+        {
+            OBS_STATE: torch.randn(1, 6),
+            f"{OBS_IMAGES}.front": torch.rand(1, 3, 96, 128),
+            f"{OBS_IMAGES}.wrist": torch.rand(1, 3, 128, 96),
+            "task": ["grab the blue cube"],
+        }
+    )
+    action = policy.select_action(obs)
+    assert action.shape == (1, 6)
+
+
+def test_multi_task_dit_clip_b32_save_and_load(tmp_path):
+    """CLIP ViT-B/32 loads q/k/v as views of one fused buffer; the policy must still save and reload."""
+    config = create_config(state_dim=6, action_dim=6)
+    config.vision_encoder_name = "openai/clip-vit-base-patch32"
+    config.text_encoder_name = "openai/clip-vit-base-patch32"
+    policy = MultiTaskDiTPolicy(config=config)
+    storages = [p.untyped_storage().data_ptr() for p in policy.parameters()]
+    assert len(storages) == len(set(storages))  # every parameter owns its memory
+
+    policy.save_pretrained(tmp_path)
+    loaded = MultiTaskDiTPolicy.from_pretrained(tmp_path, config=config)
+    for (name, a), (_, b) in zip(policy.state_dict().items(), loaded.state_dict().items(), strict=True):
+        assert torch.equal(a.cpu(), b.cpu()), name

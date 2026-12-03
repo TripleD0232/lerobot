@@ -235,12 +235,15 @@ class MultiTaskDiTConfig(PreTrainedConfig):
                     self.image_crop_shape = None
                     break
 
-        if len(self.image_features) > 0:
+        # Cameras are stacked into one tensor; with image_resize_shape each one is resized first,
+        # so their raw shapes may differ (e.g. a landscape and a portrait camera).
+        if len(self.image_features) > 0 and self.image_resize_shape is None:
             first_key, first_ft = next(iter(self.image_features.items()))
             for key, image_ft in self.image_features.items():
                 if image_ft.shape != first_ft.shape:
                     raise ValueError(
-                        f"Image '{key}' shape {image_ft.shape} != '{first_key}' shape {first_ft.shape}"
+                        f"Image '{key}' shape {image_ft.shape} != '{first_key}' shape {first_ft.shape}; "
+                        "set image_resize_shape to use cameras with different resolutions"
                     )
 
     @property
