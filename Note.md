@@ -19,6 +19,15 @@ lerobot-rollout --strategy.type=base --policy.path=jjjff/smolvla_lekiwi_grab_cub
 python examples/lekiwi/run_groot.py --ckpt ~/Downloads/checkpoint-25000 --ip 192.168.0.17 --task "Grab the cube" --duration 30 --display
 # checkpoint-30000 (Hub: Maxwell-HSU/lekiwi-grab-cube-n17-cotrain): --ckpt ~/.cache/huggingface/hub/models--Maxwell-HSU--lekiwi-grab-cube-n17-cotrain/snapshots/*/checkpoint-30000
 
+# paraflex models (--task must be exactly "Grab the screw", "Pick up the tool" or "Grab the cube")
+# pick a checkpoint with --policy.pretrained_revision=step-005000 / step-010000 / ... (default: last)
+# SmolVLA, full fine-tune (RTC on: without it the arm jerks back and forth between chunks)
+lerobot-rollout --strategy.type=base --policy.path=jjjff/smolvla_paraflex_unfrozen --inference.type=rtc --rename_map='{"observation.images.front": "observation.images.camera1", "observation.images.wrist": "observation.images.camera2"}' --robot.type=lekiwi_client --robot.remote_ip=192.168.0.17 --robot.id=rll_lekiwi --robot.cameras='{"front": {"type": "opencv", "index_or_path": "/dev/video0", "width": 640, "height": 480, "fps": 30, "fourcc": "MJPG", "rotation": 0}, "wrist": {"type": "opencv", "index_or_path": "/dev/video2", "width": 640, "height": 480, "fps": 30, "fourcc": "MJPG", "rotation": 0}}' --task="Grab the screw" --duration=30 --display_data=true
+# still choppy: --inference.rtc.execution_horizon=20
+# GR00T N1.7, LeRobot format (no --rename_map; --policy.dtype=bfloat16 required, the saved fp32 runs out of GPU memory; ~10 GB peak)
+lerobot-rollout --strategy.type=base --policy.path=jjjff/groot_paraflex --policy.dtype=bfloat16 --robot.type=lekiwi_client --robot.remote_ip=192.168.0.17 --robot.id=rll_lekiwi --robot.cameras='{"front": {"type": "opencv", "index_or_path": "/dev/video0", "width": 640, "height": 480, "fps": 30, "fourcc": "MJPG", "rotation": 0}, "wrist": {"type": "opencv", "index_or_path": "/dev/video2", "width": 640, "height": 480, "fps": 30, "fourcc": "MJPG", "rotation": 0}}' --task="Grab the screw" --duration=30 --display_data=true
+# stutters every ~0.5 s: add --inference.type=rtc
+
 # Data-viz
 To use it:
 ~/lerobot-viz-local/start.sh
