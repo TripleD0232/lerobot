@@ -27,11 +27,20 @@
 # Data goes to ~/.cache/huggingface/lerobot/<repo-id>; --push uploads it (private) to the Hugging Face Hub.
 
 import argparse
+import contextlib
 import json
+import os
+import select
 import socket
 import sys
-from collections.abc import Sequence
+import threading
+from collections.abc import Iterator, Sequence
 from pathlib import Path
+
+try:
+    import termios
+except ImportError:  # Windows
+    termios = None  # type: ignore[assignment]
 
 from lekiwi_setup import CAMERAS, HOST_COMMAND, KEYBOARD_ID, LEADER_ID, LEADER_PORT, REAL_ROBOT_IP, ROBOT_ID
 from record_grab_cube import create_dataset, run_phase
@@ -43,7 +52,7 @@ from lerobot.robots.lekiwi.config_lekiwi import LeKiwiHostConfig
 from lerobot.teleoperators.keyboard import KeyboardTeleop, KeyboardTeleopConfig
 from lerobot.teleoperators.so_leader import SO101Leader, SO101LeaderConfig
 from lerobot.utils.constants import HF_LEROBOT_HOME
-from lerobot.utils.keyboard_input import apply_recording_control, create_key_listener
+from lerobot.utils.keyboard_input import TerminalKeyListener, apply_recording_control, create_key_listener
 from lerobot.utils.visualization_utils import init_rerun
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "cube_grasp"))
@@ -132,6 +141,42 @@ def handle_key(name: str, events: dict, tasks: Sequence[str]) -> None:
     else:
         events["selected"] = index
         print(f"Task {name}: {tasks[index]}   (RIGHT ARROW to start)")
+
+
+@contextlib.contextmanager
+def keys_not_echoed() -> Iterator[None]:
+    """Keeps the keys pressed while recording (digits, arrows as ^[[C, w/a/s/d) out of the terminal.
+
+    The global (pynput) key listener still gets every key; the terminal just stops printing them.
+    Nothing else reads stdin then, so a thread discards the typed bytes as they arrive, and whatever
+    is left on exit is dropped instead of landing on the shell prompt. Ctrl+C still works (ISIG stays
+    on). No-op when stdin is not a terminal or on Windows.
+    """
+    if termios is None or not sys.stdin.isatty():
+        yield
+        return
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    quiet = termios.tcgetattr(fd)
+    quiet[3] &= ~(termios.ECHO | termios.ICANON)  # index 3 = local flags
+    termios.tcsetattr(fd, termios.TCSANOW, quiet)
+    stop = threading.Event()
+
+    def discard() -> None:
+        while not stop.is_set():
+            if select.select([fd], [], [], 0.1)[0]:
+                with contextlib.suppress(OSError):
+                    os.read(fd, 1024)
+
+    drain = threading.Thread(target=discard, daemon=True)
+    drain.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        drain.join(timeout=0.5)
+        termios.tcflush(fd, termios.TCIFLUSH)
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
 
 def host_reachable(ip: str, ports: Sequence[int], timeout_s: float) -> bool:
@@ -303,9 +348,15 @@ def main():
     if not args.no_display:
         init_rerun(session_name="lekiwi_record_real")
 
+    # The terminal key listener (Wayland/headless fallback) reads stdin and turns echo off itself.
+    quiet_terminal = (
+        contextlib.nullcontext() if isinstance(listener, TerminalKeyListener) else keys_not_echoed()
+    )
+
     recorded = 0
     try:
-        recorded = record_session(robot, events, [leader_arm, keyboard], dataset, args)
+        with quiet_terminal:
+            recorded = record_session(robot, events, [leader_arm, keyboard], dataset, args)
     finally:
         print("Stopping...")
         if dataset.has_pending_frames():
