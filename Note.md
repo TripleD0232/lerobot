@@ -3,7 +3,10 @@ RPi:
 python -m lerobot.robots.lekiwi.lekiwi_host --robot.id=rll_lekiwi --host.connection_time_s=3600   --robot.cameras='{"front": {"type": "opencv", "index_or_path": "/dev/video0", "width": 640, "height": 480, "fps": 30, "fourcc": "MJPG", "rotation": 0}, "wrist": {"type": "opencv", "index_or_path": "/dev/video2", "width": 640, "height": 480, "fps": 30, "fourcc": "MJPG", "rotation": 0}}'
 
 PC:
-python examples/lekiwi/record_real.py --ip 192.168.0.17 --repo-id jjjff/lekiwi_grab_cube_real_test0
+python examples/lekiwi/record_real.py --tasks "Pick up the tool" "Grab the cube" "Put the tool in the basket" "Grab the screw" --ip 192.168.0.17 --repo-id jjjff/test-paralflex0 --leader-port=/dev/ttyACM0 --num-episodes 50
+
+resume:
+python examples/lekiwi/record_real.py   --tasks "Pick up the tool" "Grab the cube" "Grab the screw"   --ip 192.168.0.17 --repo-id jjjff/paraflex-seperate --leader-port=/dev/ttyACM0   --num-episodes 20 --resume   --root ~/.cache/huggingface/lerobot/jjjff/paraflex-seperate
 # own menu: --tasks "Grab the red cube" "Grab the blue cube" "Put the cube in the basket"
 
 Rollout (PC, start the RPi host first; arm moves as soon as the model loads, Ctrl+C to stop):
@@ -16,3 +19,7 @@ lerobot-rollout --strategy.type=base --policy.path=jjjff/smolvla_lekiwi_grab_cub
 python examples/lekiwi/run_groot.py --ckpt ~/Downloads/checkpoint-25000 --ip 192.168.0.17 --task "Grab the cube" --duration 30 --display
 # checkpoint-30000 (Hub: Maxwell-HSU/lekiwi-grab-cube-n17-cotrain): --ckpt ~/.cache/huggingface/hub/models--Maxwell-HSU--lekiwi-grab-cube-n17-cotrain/snapshots/*/checkpoint-30000
 
+# Data-viz
+To use it:
+~/lerobot-viz-local/start.sh
+Then open http://localhost:3000/<org>/<dataset>/episode_0, for example http://localhost:3000/jjjff/paraflex-seperate/episode_0. Press Ctrl+C to stop it.
