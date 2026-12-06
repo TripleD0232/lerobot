@@ -23,6 +23,7 @@ real sets run unchanged.
 | `paraflex_config.py` | YAML loader (the Isaac `base:` merge rules), offset sets of `real_sim.py`, unit maps. |
 | `eval_smolvla.py` | Offline check (real frames -> policy), replay check (real actions -> sim), closed loop. |
 | `nav_box.py` | Navigation: drive to the front of the green or blue box by visual servoing (see below). |
+| `nav_object.py` | Navigation to any of the 10 objects of the arena: containers to their place-ready pose, the others to where the real robot grasped them (see below). |
 | `arena.py` | Layouts of the closed arena (`configs/arena_final.yaml`, MuJoCo only): objects along the walls, robot in the middle. |
 | `view.py` | Viewer window for any config, optional base driving. |
 | `configs/` | The Isaac configs (`configs/new_env/*.yaml`), unchanged, plus `arena_final.yaml` (MuJoCo only, not on Brev). |
@@ -107,6 +108,42 @@ python nav_box.py --mode privileged --episodes 20                       # contro
   and wrist folded up, 1 % of the image) for the drive and unfolds it back to rest at the stop (1.5 s each way). The
   real robot can drive either way; its rest pose hides only the top-right corner.
 
+## Navigation: drive to any object (`nav_object.py`)
+
+```bash
+python nav_object.py --mode oracle --episodes 10 --output out/nav_objects.json          # all 10 objects
+python nav_object.py --mode oracle --targets cutter m5x40_screw_a --episodes 1 --video-dir out/videos --video-overview
+python nav_object.py --mode privileged --episodes 10 --odo-error 0.03                   # controller only, 3 % odometry error
+```
+
+- **Stops** (`arena.TARGETS`, the one source for the layout sampler, the controller and the judge): a reference point
+  straight ahead of the robot centre, the robot facing the wall the object stands at.
+  - Containers (green box, blue box, white tin `mesh_pen_cup`): the box centre at 0.35 m; success = the Isaac
+    place-ready region as in `nav_box.py` (yaw +-10 deg, the tin +-30 deg).
+  - Objects to be grasped: the grasp point (the `grasp_offset` of the configs) at the median distance of the real
+    grasps; success = the grasp point inside the p10..p90 of the gripper point at the close of the real grab episodes
+    of `jjjff/lekiwi-all` (rev a18a839, forward kinematics of the command, offset set C):
+
+    | category | real grasps | aim (forward) | region forward / right (cm) |
+    |---|---|---|---|
+    | screw (either M5 counts: a detector cannot tell them apart) | 21 | 24.6 cm | 21.1..31.7 / -6.2..5.8 |
+    | marker (red, blue) | 24 | 26.2 cm | 21.7..32.4 / -3.7..7.4 |
+    | tool (phillips, slotted, cutter) | 19 | 27.7 cm | 23.3..34.3 / -10.6..4.3 |
+
+    The heading at the stop is reported, not judged: the real data says nothing about it. The stand-off (last camera
+    fix) is 0.45 m for these (0.55 m for containers): the floor is in the front image only beyond 0.345 m.
+- **Oracle perception** (`--mode oracle`): MuJoCo's segmentation of the front image stands in for a trained detector:
+  one mask per class, no part ids, nothing below the configs' `seen_at_reset` pixel floors (20 px screws, 200 px the
+  rest). Position: containers by the silhouette fit of `nav_box.py` with the class footprint; the others by the mean
+  of their mask back-projected to half the class height (the middle of the object, not its grasp point). Heading:
+  the foot of the black wall behind the target (`wall_lines`: per column the lowest dark-to-floor edge on pixels that
+  are neither robot nor object, back-projected onto the floor, RANSAC), else a container's own edge yaw;
+  `YawGate` holds the heading through jumps of more than 30 deg (box-edge flips, the other wall at a corner) unless
+  they last 5 frames. A container edge more than 30 deg off the wall line is dropped as a flip.
+- **Wall line alone** (robot set on a grid in front of each wall, 0.40-0.90 m, +-30 deg, 3 layouts): median error
+  0.05 deg and 2 mm. Where an object hides the wall foot, the edge of its top against the black wall looks like a
+  wall line farther away; the object pixels of the detector masks remove those columns.
+
 ## What is ported and what is MuJoCo's own
 
 Ported from Isaac: the meshes and joint frames of `lekiwi.usd` (so offset set C, `arm_start` and the joint limits of
@@ -140,6 +177,8 @@ renders of the final scene).
 | `nav_box.py`, privileged (true box pose), 20 + 20 episodes | 40/40, no contact, median 8 s, error 0.1 cm / 0.2 cm / 0.3 deg |
 | `nav_box.py`, vision, 33 episodes (run stopped early) | 29/33 success (green 14/16, blue 15/17), 31/33 ended in the goal region; successes median 8.2 s, error 0.9 cm / 0.2 cm / 0.3 deg (max 1.3 cm, 2.0 deg). Failures: 4 touched a side partition (2 of them still parked in the goal, 2 stuck until the 40 s timeout, one after a 90 deg yaw flip of the estimate) |
 | `nav_box.py` in the arena (`arena_final.yaml`, 10 cm near clip, travel pose), privileged 10 + 10 / vision 5 + 5 | privileged 20/20 without the travel pose and 10/10 with it, no contact; vision 9/10 (green 4/5, blue 5/5), all 10 ended in the goal region, no wrong box; successes median 11 s including 3.4 s of arm folding, error median 0.7 cm / 0.2 cm / 0.3 deg (max 1.0 cm, 0.4 deg). The failure touched a side wall on the way (yaw estimate off by 23 deg on average in that episode) |
+| `nav_object.py`, privileged, 10 objects x 10 (and again with 3 % odometry scale error) | 100/100 and 100/100, no contact; stops within 0.4 cm and 0.5 deg of the aim |
+| `nav_object.py`, oracle (segmentation as detector) | Development runs, 10 objects x 10, code changed between batches: 99/100, no contact. Fixes found there: the wire-mesh tin's lattice mask filled to its hull; dark markers and the cutter lying at the wall gave false wall lines (object pixels now excluded on both sides of the edge, the line must lie behind the target); the image renderers' 4x multisampling blended segmentation ids at edges into scattered pixels of out-of-view objects (one phillips episode drove to the wrong place; `segment()` now renders without multisampling, which also fixes `visible_px`). Final code, 10 objects x 3: 30/30, no contact, median 9-19 s per episode, final yaw within 0.8 deg. Containers stop at 0.34-0.35 m (the tin 0.32-0.34: the box-shaped fit of a round tin reads it 2 cm far); graspables: the grasp point inside the real-grasp region every time, the object middle aimed at instead of the grasp point puts it up to 2 cm (screwdrivers) / 4 cm (cutter) sideways; 4 of 6 screw episodes went to the other M5 screw (counted) |
 
 **Camera near clip (fixed 2026-12-06 late):** until then the cameras clipped at MuJoCo's relative default
 (`znear x model extent`: 45 mm in the real-set scenes, 41 mm in the final scene, 19 mm in the arena) instead of

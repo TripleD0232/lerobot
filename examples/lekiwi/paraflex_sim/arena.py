@@ -22,11 +22,70 @@ import numpy as np
 from paraflex_config import ASSETS
 
 CONTAINERS = ("green_box", "blue_box", "mesh_pen_cup", "white_tin")
-# robot centre to the object's footprint centre at the stop (m): containers = the place-ready pose of the Isaac final
-# tasks (box centre 0.35 m ahead); the others: [P] until the grasp stop region is fitted from the real grasp episodes
-APPROACH_STOP = {"container": 0.35, "other": 0.30}
-STANDOFF = 0.55
+STANDOFF = 0.55  # the farthest stand-off of any target (corridor check)
 ROBOT_MARGIN = 0.02
+
+# Where the robot stops for each object, the one source for the sampler, the controller and the judge.
+#   reference point: the object centre (containers) or its grasp point (origin + grasp_offset, the offsets of
+#     configs/final_common.yaml and screws_m5.yaml);
+#   aim: the reference point this far straight ahead of the robot centre at the stop, right 0;
+#   standoff: the last camera fix before the blind leg (the floor is visible only beyond 0.345 m);
+#   region: success. Containers: the place-ready pose of the Isaac final tasks (random.robot_frame). Graspables: the
+#     p10..p90 of the gripper point at the close of the real grab episodes of jjjff/lekiwi-all (rev a18a839, forward
+#     kinematics of the command, offset set C; medians: screw 24.6, marker 26.2, tool 27.7 cm ahead). The heading at the
+#     stop is reported but not judged for graspables: the real data says nothing about it.
+_TOOL = {
+    "category": "tool",
+    "min_px": 200,  # final_tool_*.yaml seen_at_reset
+    "aim": 0.277,
+    "standoff": 0.45,
+    "region": {"forward": (0.233, 0.343), "right": (-0.106, 0.043)},
+}
+_MARKER = {
+    "category": "marker",
+    "min_px": 200,  # final_marker_*.yaml seen_at_reset
+    "aim": 0.262,
+    "standoff": 0.45,
+    "region": {"forward": (0.217, 0.324), "right": (-0.037, 0.074)},
+}
+_SCREW = {
+    "category": "screw",
+    "min_px": 20,  # final_screw.yaml seen_at_reset
+    "aim": 0.246,
+    "standoff": 0.45,
+    "region": {"forward": (0.211, 0.317), "right": (-0.062, 0.058)},
+}
+_BOX = {
+    "category": "container",
+    "min_px": 200,  # [P] as the tools
+    "aim": 0.35,
+    "standoff": 0.55,
+    "region": {"forward": (0.28, 0.40), "right": (-0.15, 0.15), "yaw_deg": (-10.0, 10.0)},
+}
+TARGETS = {
+    "green_box": {**_BOX, "grasp_offset": None},
+    "blue_box": {**_BOX, "grasp_offset": None},
+    # the white tin / bin: the Isaac white_tin robot_frame (yaw +-30 deg, it is round)
+    "mesh_pen_cup": {**_BOX, "grasp_offset": None, "region": {**_BOX["region"], "yaw_deg": (-30.0, 30.0)}},
+    "phillips_screwdriver": {**_TOOL, "grasp_offset": (0.0, 0.045)},
+    "slotted_screwdriver": {**_TOOL, "grasp_offset": (0.0, 0.050)},
+    "cutter": {**_TOOL, "grasp_offset": (0.045, 0.0)},
+    "marker_red": {**_MARKER, "grasp_offset": (0.020, 0.0)},
+    "marker_blue": {**_MARKER, "grasp_offset": (0.020, 0.0)},
+    "m5x40_screw_a": {**_SCREW, "grasp_offset": (0.0, -0.01374)},
+    "m5x40_screw_b": {**_SCREW, "grasp_offset": (0.0, -0.01374)},
+}
+
+
+def reference_point(oid: str, origin_xy, yaw_deg: float, footprint_centre_xy=None) -> np.ndarray:
+    """The point the robot aims at: the grasp point (origin + R(yaw) grasp_offset) or the footprint centre."""
+    go = TARGETS.get(oid, {}).get("grasp_offset")
+    if go is None:
+        return np.asarray(footprint_centre_xy if footprint_centre_xy is not None else origin_xy, float)
+    a = math.radians(yaw_deg)
+    return np.asarray(origin_xy, float) + np.array(
+        [math.cos(a) * go[0] - math.sin(a) * go[1], math.sin(a) * go[0] + math.cos(a) * go[1]]
+    )
 
 
 def footprints(sim) -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -153,10 +212,11 @@ def sample_arena_layout(sim, rng: np.random.Generator, tries: int = 500) -> dict
             continue
         # every object reachable along its wall normal, from the stand-off to the stop
         blocked = None
-        for oid, (_, _, side, _, rc, kind) in placed.items():
+        for oid, (origin, yaw_d, side, _, rc, _kind) in placed.items():
             n = walls[side][0]
-            for d in np.linspace(APPROACH_STOP[kind], STANDOFF, 5):
-                p = rc + n * d
+            ref = reference_point(oid, origin, yaw_d, rc)
+            for d in np.linspace(TARGETS.get(oid, {}).get("aim", 0.30), STANDOFF, 5):
+                p = ref + n * d
                 if not inside_walls(p, robot_r):
                     blocked = f"wall_{oid}"
                     break

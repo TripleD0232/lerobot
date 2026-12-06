@@ -162,6 +162,7 @@ class ParaFlexLeKiwiSim:
         for cam in cameras:
             w, h = (int(v) for v in m.cam_resolution[m.camera(cam).id])
             self.renderers[cam] = mujoco.Renderer(m, height=h, width=w)
+        self._seg_renderers: dict[str, mujoco.Renderer] = {}  # segment(): no multisampling
         # the passive viewer runs in a daemon thread that its handle does not expose: keep it, close() joins it (else
         # glfw.terminate at interpreter exit can run while the viewer still tears down, and the process segfaults)
         before = set(threading.enumerate())
@@ -175,7 +176,7 @@ class ParaFlexLeKiwiSim:
 
     # ------------------------------------------------------------------------------------------------ lifecycle
     def close(self) -> None:
-        for r in self.renderers.values():
+        for r in [*self.renderers.values(), *self._seg_renderers.values()]:
             r.close()
         if self.viewer is not None:
             self.viewer.close()
@@ -485,16 +486,31 @@ class ParaFlexLeKiwiSim:
         """success: the Isaac judge (object held AND arm back at robot.arm_start); lift_success: lifted and held."""
         return {**self._status, "success": self._success, "lift_success": self._lift_success}
 
+    def segment(self, cam: str) -> np.ndarray:
+        """Segmentation render of a camera: (H, W, 2) object id and object type per pixel. Its own renderer without
+        multisampling: the 4x offscreen multisampling of the image renderers blends the id colours at edges, which then
+        decode to unrelated geoms (scattered pixels of objects that are out of view)."""
+        if cam not in self._seg_renderers:
+            m = self.model
+            w, h = (int(v) for v in m.cam_resolution[m.camera(cam).id])
+            samples = m.vis.quality.offsamples
+            m.vis.quality.offsamples = 0  # read when the renderer's GL context is made
+            try:
+                self._seg_renderers[cam] = mujoco.Renderer(m, height=h, width=w)
+            finally:
+                m.vis.quality.offsamples = samples
+            self._seg_renderers[cam].enable_segmentation_rendering()
+        r = self._seg_renderers[cam]
+        r.update_scene(self.data, camera=cam)
+        return r.render()
+
     def visible_px(self, oid: str, cam: str) -> int:
         """Pixels of an object in a camera image that nothing hides (segmentation render)."""
-        r = self.renderers[cam]
-        r.enable_segmentation_rendering()
-        r.update_scene(self.data, camera=cam)
-        seg = r.render()
-        r.disable_segmentation_rendering()
+        seg = self.segment(cam)
         body_ids = {b for b in range(self.model.nbody) if self._root_name(b) == oid}
         geom_ids = [g for g in range(self.model.ngeom) if self.model.geom_bodyid[g] in body_ids]
-        return int(np.isin(seg[..., 0], geom_ids).sum() * 1) if geom_ids else 0
+        geom_px = seg[..., 1] == int(mujoco.mjtObj.mjOBJ_GEOM)
+        return int((geom_px & np.isin(seg[..., 0], geom_ids)).sum()) if geom_ids else 0
 
     def _root_name(self, b: int) -> str:
         while self.model.body_parentid[b] != 0:

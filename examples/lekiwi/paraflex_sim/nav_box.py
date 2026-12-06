@@ -156,10 +156,12 @@ class FrontCamera:
         return p[:2]
 
 
-def box_corners_base(fwd: float, right: float, yaw_deg: float, root_z: float) -> np.ndarray:
+def box_corners_base(
+    fwd: float, right: float, yaw_deg: float, root_z: float, size: np.ndarray = BOX_SIZE
+) -> np.ndarray:
     """8 corners of the box in the base frame (x right, y forward, z up from the base origin)."""
     a = math.radians(yaw_deg)
-    hx, hy, h = BOX_SIZE[0] / 2, BOX_SIZE[1] / 2, BOX_SIZE[2]
+    hx, hy, h = size[0] / 2, size[1] / 2, size[2]
     out = []
     for sx in (-1, 1):
         for sy in (-1, 1):
@@ -323,7 +325,9 @@ class BoxEstimator:
 
     def __init__(self, cam: FrontCamera, box: str, self_mask: np.ndarray, scale: float = 0.5):
         self.cam, self.box, self.scale = cam, box, scale
-        self.lo, self.hi = (np.array(v, np.uint8) for v in HSV[box])
+        self.box_size = BOX_SIZE
+        if box in HSV:
+            self.lo, self.hi = (np.array(v, np.uint8) for v in HSV[box])
         hs, ws = int(cam.h * scale), int(cam.w * scale)
         self.size = (ws, hs)
         self.valid = cv2.resize(
@@ -350,7 +354,7 @@ class BoxEstimator:
         return cv2.resize(self._full.astype(np.uint8) * 255, self.size, interpolation=cv2.INTER_AREA) > 127
 
     def silhouette(self, p) -> np.ndarray | None:
-        px = self.cam.project(box_corners_base(p[0], p[1], p[2], self.cam.root_z), self.scale)
+        px = self.cam.project(box_corners_base(p[0], p[1], p[2], self.cam.root_z, self.box_size), self.scale)
         if px is None or np.abs(px).max() > 1e5:
             return None
         hull = cv2.convexHull(np.round(px).astype(np.int32))
@@ -374,7 +378,7 @@ class BoxEstimator:
         if p is None:
             return []
         right, fwd = p
-        return [np.array([fwd + BOX_SIZE[1] / 2, right, a]) for a in (-30.0, 0.0, 30.0)]
+        return [np.array([fwd + self.box_size[1] / 2, right, a]) for a in (-30.0, 0.0, 30.0)]
 
     def edge_yaw(self, rgb_mask_full: np.ndarray, yaw_hint: float) -> tuple[float, float] | None:
         """Yaw (deg) of the box face nearest the camera from its bottom edge: the lowest mask pixel of each column,
@@ -495,11 +499,7 @@ def nelder_mead2(f, x0, steps=(0.02, 0.02)) -> tuple[np.ndarray, float]:
 def self_mask(sim: ParaFlexLeKiwiSim) -> np.ndarray:
     """Pixels of the robot itself in the front image (the arm holds its pose while driving; on the real robot a
     picture of the static scene does the same)."""
-    r = sim.renderers["front"]
-    r.enable_segmentation_rendering()
-    r.update_scene(sim.data, camera="front")
-    seg = r.render()
-    r.disable_segmentation_rendering()
+    seg = sim.segment("front")
     if not hasattr(sim, "_robot_bodies"):
         robot_contacts(sim)
     geoms = [g for g in range(sim.model.ngeom) if sim.model.geom_bodyid[g] in sim._robot_bodies]
@@ -527,6 +527,8 @@ class Controller:
     stable_frames: int = 1  # the stand-off must hold this many frames before FINAL
     filt: np.ndarray | None = None
     stable: int = 0
+    goal_forward: float = GOAL_FORWARD  # target this far ahead of the robot centre at the stop
+    standoff: float = STANDOFF_FORWARD  # the last camera fix before the blind leg on odometry
 
     def __call__(self, est: dict | None, odo_vel: np.ndarray) -> dict:
         """est: box pose estimate (forward, right, yaw_deg) or None; odo_vel: x.vel, y.vel, theta.vel read back."""
@@ -562,8 +564,8 @@ class Controller:
         self.phase = "APPROACH"
         # the stand-off pose in the robot frame: the box STANDOFF ahead along its own normal
         a = math.radians(psi)
-        ex = right + STANDOFF_FORWARD * math.sin(a)  # m to the right
-        ey = fwd - STANDOFF_FORWARD * math.cos(a)  # m forward
+        ex = right + self.standoff * math.sin(a)  # m to the right
+        ey = fwd - self.standoff * math.cos(a)  # m forward
         dist = math.hypot(ex, ey)
         bearing = math.degrees(math.atan2(right, fwd))  # + = box to the right
         w_face = min(1.0, max(0.0, (dist - 0.05) / 0.25))  # far: keep facing the box; near: square up to it
@@ -571,7 +573,7 @@ class Controller:
         self.stable = self.stable + 1 if (dist < 0.01 and abs(psi) < 1.5) else 0
         if self.stable >= self.stable_frames:
             self.phase = "FINAL"
-            self.final_left = fwd - GOAL_FORWARD
+            self.final_left = fwd - self.goal_forward
             self.odo = [0.0, 0.0, 0.0]
             return zero
         v = np.array([ex, ey]) * self.k_v
