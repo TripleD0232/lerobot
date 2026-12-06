@@ -5,14 +5,14 @@ python -m lerobot.robots.lekiwi.lekiwi_host --robot.id=rll_lekiwi --host.connect
 PC:
 python examples/lekiwi/record_real.py --tasks "Pick up the tool" "Grab the cube" "Put the tool in the basket" "Grab the screw" --ip 192.168.0.17 --repo-id jjjff/test-paralflex0 --leader-port=/dev/ttyACM0 --num-episodes 50
 
-python examples/lekiwi/record_real.py --tasks "Grab the screw" "Pick up the tool" "Grasp the marker" "Place the screw in the green box" "Place the tool in the blue box" "Place the marker in the white tin" --ip 192.168.0.17 --repo-id jjjff/lekiwi-all --leader-port=/dev/ttyACM0 --num-episodes 100 --leader-port=/dev/ttyACM0 
+python examples/lekiwi/record_real.py --tasks "Grab the screw" "Pick up the tool" "Grasp the marker" "Place the screw in the green box" "Place the tool in the blue box" "Place the marker in the white bin" --ip 192.168.0.17 --repo-id jjjff/lekiwi-all --leader-port=/dev/ttyACM0 --num-episodes 100 --leader-port=/dev/ttyACM0 
 
 
 resume:
 <!-- python examples/lekiwi/record_real.py   --tasks "Pick up the tool" "Grab the cube" "Grab the screw"   --ip 192.168.0.17 --repo-id jjjff/paraflex-seperate --leader-port=/dev/ttyACM0   --num-episodes 20 --resume   --root ~/.cache/huggingface/lerobot/jjjff/paraflex-seperate -->
 
 
-python examples/lekiwi/record_real.py --tasks "Grab the screw" "Pick up the tool" "Grasp the marker" "Place the screw in the green box" "Place the tool in the blue box" "Place the marker in the white tin" --ip 192.168.0.17 --repo-id jjjff/lekiwi-all --leader-port=/dev/ttyACM0 --num-episodes 100 --leader-port=/dev/ttyACM0 --resume --root ~/.cache/huggingface/lerobot/jjjff/lekiwi-all
+python examples/lekiwi/record_real.py --tasks "Grab the screw" "Pick up the tool" "Grasp the marker" "Place the screw in the green box" "Place the tool in the blue box" "Place the marker in the white bin" --ip 192.168.0.17 --repo-id jjjff/lekiwi-all --leader-port=/dev/ttyACM0 --num-episodes 100 --leader-port=/dev/ttyACM0 --resume --root ~/.cache/huggingface/lerobot/jjjff/lekiwi-all
 
 # own menu: --tasks "Grab the red cube" "Grab the blue cube" "Put the cube in the basket"
 
