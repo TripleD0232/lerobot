@@ -5,8 +5,15 @@ python -m lerobot.robots.lekiwi.lekiwi_host --robot.id=rll_lekiwi --host.connect
 PC:
 python examples/lekiwi/record_real.py --tasks "Pick up the tool" "Grab the cube" "Put the tool in the basket" "Grab the screw" --ip 192.168.0.17 --repo-id jjjff/test-paralflex0 --leader-port=/dev/ttyACM0 --num-episodes 50
 
+python examples/lekiwi/record_real.py --tasks "Grab the screw" "Pick up the tool" "Grasp the marker" "Place the screw in the green box" "Place the tool in the blue box" "Place the marker in the white tin" --ip 192.168.0.17 --repo-id jjjff/lekiwi-all --leader-port=/dev/ttyACM0 --num-episodes 100 --leader-port=/dev/ttyACM0 
+
+
 resume:
-python examples/lekiwi/record_real.py   --tasks "Pick up the tool" "Grab the cube" "Grab the screw"   --ip 192.168.0.17 --repo-id jjjff/paraflex-seperate --leader-port=/dev/ttyACM0   --num-episodes 20 --resume   --root ~/.cache/huggingface/lerobot/jjjff/paraflex-seperate
+<!-- python examples/lekiwi/record_real.py   --tasks "Pick up the tool" "Grab the cube" "Grab the screw"   --ip 192.168.0.17 --repo-id jjjff/paraflex-seperate --leader-port=/dev/ttyACM0   --num-episodes 20 --resume   --root ~/.cache/huggingface/lerobot/jjjff/paraflex-seperate -->
+
+
+python examples/lekiwi/record_real.py --tasks "Grab the screw" "Pick up the tool" "Grasp the marker" "Place the screw in the green box" "Place the tool in the blue box" "Place the marker in the white tin" --ip 192.168.0.17 --repo-id jjjff/lekiwi-all --leader-port=/dev/ttyACM0 --num-episodes 100 --leader-port=/dev/ttyACM0 --resume --root ~/.cache/huggingface/lerobot/jjjff/lekiwi-all
+
 # own menu: --tasks "Grab the red cube" "Grab the blue cube" "Put the cube in the basket"
 
 Rollout (PC, start the RPi host first; arm moves as soon as the model loads, Ctrl+C to stop):
@@ -27,6 +34,8 @@ lerobot-rollout --strategy.type=base --policy.path=jjjff/smolvla_paraflex_unfroz
 # GR00T N1.7, LeRobot format (no --rename_map; --policy.dtype=bfloat16 required, the saved fp32 runs out of GPU memory; ~10 GB peak)
 lerobot-rollout --strategy.type=base --policy.path=jjjff/groot_paraflex --policy.dtype=bfloat16 --robot.type=lekiwi_client --robot.remote_ip=192.168.0.17 --robot.id=rll_lekiwi --robot.cameras='{"front": {"type": "opencv", "index_or_path": "/dev/video0", "width": 640, "height": 480, "fps": 30, "fourcc": "MJPG", "rotation": 0}, "wrist": {"type": "opencv", "index_or_path": "/dev/video2", "width": 640, "height": 480, "fps": 30, "fourcc": "MJPG", "rotation": 0}}' --task="Grab the screw" --duration=30 --display_data=true
 # stutters every ~0.5 s: add --inference.type=rtc
+# π₀.₅ (no --rename_map; saved in bfloat16, PaliGemma tokenizer needs the HF login; first run downloads ~8.8 GB)
+lerobot-rollout --strategy.type=base --policy.path=jjjff/pi05_paraflex --inference.type=rtc --robot.type=lekiwi_client --robot.remote_ip=192.168.0.17 --robot.id=rll_lekiwi --robot.cameras='{"front": {"type": "opencv", "index_or_path": "/dev/video0", "width": 640, "height": 480, "fps": 30, "fourcc": "MJPG", "rotation": 0}, "wrist": {"type": "opencv", "index_or_path": "/dev/video2", "width": 640, "height": 480, "fps": 30, "fourcc": "MJPG", "rotation": 0}}' --task="Grab the screw" --duration=30 --display_data=true
 
 # Data-viz
 To use it:
