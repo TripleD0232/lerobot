@@ -1,0 +1,55 @@
+# "Grab the cube" of the real set outputs/real/paraflex-seperate, in the scene of real_scene.yaml with the ParaFlex robot.
+# The cube is painted orange, yellow or white per episode by tools/new_env/to_lerobot.py (real_scene.yaml).
+# [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+# Run: REAL_SIM_OFFSET_SET=C tools/new_env/pick.py --gripper paraflex --config THIS_FILE ...
+base: [pick_cube.yaml, tools.yaml, screws.yaml, real_scene.yaml, paraflex.yaml]
+# USER 2026-12-05: "生成位置都要在可以夾的範圍內 但我希望可以把極限的位置都收到" (every generated position must be graspable,
+# and the extreme positions must be in the set). The reach region below is wider than the arm; the sampler draws again
+# when the scripted grasp has no plan (grasp_check), when the target overlaps the base circle, or when a visibility rule
+# fails. tools/new_env/grasp_region.py shows the region of the plan and which limit cuts each edge.
+randomization:
+  grasp_check: true
+objects:
+  orange_cube:
+    random:
+      reach: {r: [0.20, 0.46], bearing_deg: [-120.0, 120.0]}   # the grasp point; cut by the rules above
+      # The fins can hide the cube at the reset although the geometric rule of pick_cube.yaml (front camera) passes: in
+      # 1 of 6 test episodes 49 px of it showed (new_env_runs/real_tasks/t6_real_grab_cube, seen_px_front_wrist). Same
+      # rendered rule as the screws (wrist OR front). [P] 500 px; the real cubes show thousands of px in the start frames.
+      seen_at_reset: {min_px: 500}
+task:
+  instruction: "Grab the cube"   # the task string of the real set
+  # USER 2026-12-05: "改 盡量跟真機一樣". Phase times (s) of the scripted demo (lekiwi_new_env/pick.py: task.<phase>_s),
+  # chosen so that tools/new_env/compare_real.py measures the medians of the real "Grab the cube" episodes (100-episode set
+  # c2c56b9; its phases are anchored on the gripper command, see that tool) on a dry run of this file.
+  idle_s: 0.07
+  pregrasp_s: 1.43
+  descend_s: 2.0
+  close_s: 0.77
+  lift_s: 1.2
+  return_s: 2.3
+  hold_s: 0.14
+  grasp:
+    # The gripper point goes to the cube centre + this. The real "Grab the cube" episodes close with the gripper point
+    # 3.33 cm (p10-p90 2.49-4.40) above the floor (tools/new_env/compare_real.py h_close_cm; sim forward kinematics, set C)
+    # and the follower then reads 8.62 % (7.28-10.57). Sim, Brev (HANDBACK_A.md section 18, D9): +0.018 (3.30 cm) holds
+    # only the top of the cube and reads 4.51 % (6 episodes); +0.008 / 0.011 / 0.014 read 9.41 / 9.37 / 9.01 % at 2.30 /
+    # 2.60 / 2.90 cm. +0.014: both in the real p10-p90 (the hold falls off between 0.014 and 0.018).
+    center_z_bias: 0.014
+    roll_prefer_deg: 0.0         # at wrist roll 0 the jaws are left and right of the cube; +-45 deg for the cube yaw
+    tilts_deg: [0.0, -15.0, -30.0]
+    # the highest point of the real lift (medians of the 32 cube episodes, forward kinematics of the sim with offset set C):
+    # 0.216 m from the pan axis, 19.2 cm above the floor, jaw tilt -34 deg (the grasp: tilt -17 deg, 0.278 m)
+    lift_to: {rho_m: 0.216, h_m: 0.192, tilt_deg: -34.0}
+    # The leader gripper of the real "Grab the cube" episodes (medians; USER 2026-12-05: "夾爪讀值要跟真機一致"):
+    # opened to 100 % (open_pct), 10 % of the opening 0.67 s after the episode start, 10 -> 90 % in 0.58 s; the close
+    # 90 -> 10 % in 0.42 s (lekiwi_new_env/paraflex_pick.py PickLift.step makes straight ramps of these times / 0.8).
+    open_pct: 100.0              # the servo (robot.servo) keeps the jaw at 96.8 %: tip gap about 48 mm for the 30 mm cube
+    open_at_s: 0.67
+    open_rise_s: 0.58
+    close_fall_s: 0.42
+  success:
+    # The held cube ends 20.6 mm above the floor at the rest pose with the real grasp height (t6m on Brev, episodes 0-1;
+    # 38 mm with the old centre grasp, where paraflex.yaml derived 0.02); a cube on the floor is at 0. The same rule as
+    # paraflex.yaml (the measured height minus a margin), decision D8 of HANDBACK_A.md section 18.
+    lift_m: 0.01                 # [P]

@@ -1,0 +1,35 @@
+# The M3 screws that the user added to new_env/isaacsim on 2026-12-05: ISO 4762 socket head, M3x6 and M3x10, nominal
+# sizes, steel (new_env/isaacsim/README.md, "M3 螺絲"). Not a config on its own: a `base` of scene_paraflex.yaml.
+# pose and z: copies of new_env/isaacsim/scene.json. [P] = placeholder, not a measurement and not a user decision.
+#
+# No `physics` key on purpose. Measured in the task (GPU PhysX, 120 Hz) with tools/new_env/check_screws.py:
+# - Env defaults (new_env_runs/screws_v120_default.log): at rest and after a 3 cm drop the two screws change position by
+#   0.0 mm and angle by less than 0.07 deg in the windows. The limits of the user's scene check are 0.05 mm and 0.5 deg.
+# - The scene settings that new_env/isaacsim uses for the screws (friction_offset_threshold 0.0002,
+#   friction_correlation_distance 0.0005, enable_ccd; new_env_runs/screws_v120_userphysx.log) are not better here: the
+#   M3x6 screw moves 0.048 mm and 0.46 deg in 4 s at rest. Isaac Sim ignores enable_ccd on the GPU (its warning: "CCD is
+#   not supported on GPU").
+# new_env/isaacsim itself runs CPU PhysX and needs 480 Hz for the screws; that does not carry over to the GPU solver here.
+render:
+  # The steel of the screws has metallic 0.95: its look is the reflection of the scene. The default rendering mode of
+  # Isaac Lab ("balanced") has reflections off, and the screws, the scissor blades and the screwdriver shafts are black
+  # in the images. With reflections on they are grey; the rest of the image changes by less than 1 grey level on average
+  # (new_env_runs/screws/front_reflections_off_on.jpg, overview_reflections_off_on.jpg; 2026-12-05).
+  enable_reflections: true
+objects:
+  m3x6_screw:
+    kind: rigid                  # one dynamic body, 0.76 g; long axis y, head on +y; z = 0 is the lowest point of the head
+    usd: new_env/isaacsim/assets/m3x6_screw.usd
+    size: [0.0055, 0.009, 0.0055]      # head diameter, overall length, head diameter (for the scripted grasp)
+    grasp_offset: [0.0, -0.00013, 0.0] # the centre of mass of the file (object frame)
+    pose: [0.025, -0.035, 0.0]
+    z: 0.0005
+    random: {x: [-0.40, 0.40], y: [-0.20, 0.18], yaw_deg: [-180.0, 180.0]}   # [P]
+  m3x10_screw:
+    kind: rigid                  # one dynamic body, 0.94 g
+    usd: new_env/isaacsim/assets/m3x10_screw.usd
+    size: [0.0055, 0.013, 0.0055]
+    grasp_offset: [0.0, -0.0016, 0.0]
+    pose: [0.05, -0.035, 0.0]
+    z: 0.0005
+    random: {x: [-0.40, 0.40], y: [-0.20, 0.18], yaw_deg: [-180.0, 180.0]}   # [P]

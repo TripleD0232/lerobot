@@ -1,0 +1,3 @@
+# The scene of new_env/isaacsim on 2026-12-05 (cube, pen cup, drawers, screwdrivers, scissors, M3 screws) at the poses
+# of scene.json, with the ParaFlex gripper. Task LeIsaac-LeKiwi-NewEnv-ParaFlex-v0 (tools: --gripper paraflex).
+base: [scene.yaml, tools.yaml, screws.yaml, paraflex.yaml]

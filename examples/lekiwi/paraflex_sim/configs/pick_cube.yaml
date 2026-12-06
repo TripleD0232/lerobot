@@ -1,0 +1,71 @@
+# Task 1 of new_env: pick up the orange cube. The base does not move. Only the keys that differ from scene.yaml.
+# [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+base: scene.yaml
+robot:
+  pose: [-0.08, -0.36, 0.0]      # [P] the default cube is 0.30 m in front of the base centre; cup and drawers 0.6-0.75 m
+  # Start pose of every episode (rad): shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper.
+  # USER (2026-12-03): the folded rest pose of the photo new_env/IMG_2458.jpg. [P] The values are fitted to the
+  # photo by eye; the real joint values are not known. The gripper starts closed.
+  arm_start: [0.0, -1.70, 1.50, 1.00, 0.0, -0.17]
+  random:                        # reset-time start pose, written to the base joints; the base does not move after it
+    yaw_deg: [-45.0, 45.0]       # robot heading, 0 = facing the back wall (+y); no_void accepts about -42..42 (measured).
+                                 # -180..180 without no_void = all sides around the cube (needs side walls)
+    no_void: front               # USER (2026-12-03): only poses where this camera sees no empty background
+objects:
+  orange_cube:
+    size: [0.03, 0.03, 0.03]     # new_env/isaacsim/scene.json; the scripted grasp and the visibility rule need it
+    random:
+      x: [-0.35, 0.35]           # [P] where the cube can be (robot.random: the robot stands around it)
+      y: [-0.45, 0.05]
+      yaw_deg: [-180.0, 180.0]
+      # region of the cube in the ROBOT frame, from the base centre: r in m, bearing 0 = forward, + = right.
+      # Limits from scripted runs: tools/new_env/README.md, section "Task 1".
+      reach: {r: [0.30, 0.40], bearing_deg: [-35.0, 35.0]}
+      # USER (2026-12-03): the base camera must see the cube. [P] rule at the reset: centre inside the image by the
+      # margin, this share of the cube outline inside the image (geometry from the yaml camera values)
+      visible: {camera: front, margin_px: 20, min_area_in_image: 0.5, min_px_at_close: 1}
+      # min_px_at_close: cube pixels in the rendered image when the gripper starts to close (an episode with fewer is not accepted)
+randomization:
+  enabled: true
+task:
+  name: pick_cube
+  target_id: orange_cube
+  instruction: "Grab the cube"   # the task string of the real set outputs/real/lekiwi_grab_cube_real
+  grasp:                         # [P]
+    center_z_bias: 0.0
+    squeeze: 0.015               # lekiwi_scene.scripted SQUEEZE
+    fixed_gap: 0.008             # lekiwi_scene.scripted FIXED_GAP
+    closing: tangential          # radial | tangential (lekiwi_new_env/pick.py PickLift._grasp)
+    roll_prefer_deg: -90.0       # wrist roll of the tangential grasp, +-45 deg for the cube yaw. Real set: -64 to -123, median -92.5
+    tilts_deg: [0.0, -15.0, -30.0] # jaw tilts tried in order; 0 = straight down, negative reaches farther
+  # SkillGen only: 5 arm joints (rad). The generator moves the arm from arm_start to this pose with a scripted joint
+  # move, then the motion planner starts. Reason (measured): the planner's sphere model has arm_start in
+  # self-collision (shoulder / forearm spheres overlap 26 mm; INVALID_START_STATE_SELF_COLLISION in 12 of 12 trials);
+  # the simulator has no contact there. The cost is 0 from elbow_flex 1.30 down. [P] 1.15 = 0.15 rad margin.
+  ready_pose: [0.0, -1.70, 1.15, 1.00, 0.0]
+  # after the lift the arm goes back to this pose (5 arm joints, rad) with the cube held, as the real episodes do.
+  # Keep it equal to robot.arm_start.
+  return_to_start: [0.0, -1.70, 1.50, 1.00, 0.0]
+  hold_s: 1.2                    # [P] the scripted demo holds the lifted cube this long, then ends
+  timeout_s: 25.0                # [P]
+  success:                       # [P] all true without a break for held_s
+    lift_m: 0.05                 # cube origin (its bottom) above the floor
+    held_s: 1.0
+    tcp_dist_m: 0.03             # cube centre to the point between the jaw tips
+    base_shift_m: 0.005          # robot base from its start pose (x, y, and yaw as travel of the base rim)
+    rest_tol_rad: 0.1            # largest arm joint error to robot.arm_start at the end (the arm is back at rest)
+    scene_shift_m: 0.001         # pen cup, drawer housing and drawer joints from their state at the reset
+accept:                          # [P] limits for source demos (skillgen_annotate.py) and generated demos (pick_select.py)
+  # the cube must not move more than this before the gripper starts to close: in 4 of 160 scripted picks a finger
+  # pushed the cube in the descent (1 to 12 mm; jaw tilt -30 deg with the wrist roll near 45 deg)
+  max_cube_shift_before_close_m: 0.003
+export:                          # tools/new_env/to_lerobot.py
+  # USER (2026-12-03): store the wrist video landscape 640x480. The sim wrist camera renders portrait 480x640, as
+  # the real LeRobot LeKiwi config delivers after its Cv2Rotation.ROTATE_90 (clockwise). ccw turns it back.
+  # NOT verified that the user's robot uses that default. ccw | cw | none
+  wrist_rotation: ccw            # confirmed by the real set: its wrist images have the jaws on the right
+  # units of the five arm joints in the LeRobot export: degrees (sim joint angle) | normalised (-100..100 over the joint
+  # limits). The gripper is 0..100 in both. [P] degrees is what the real set seems to use; the teammate must confirm use_degrees.
+  arm_units: degrees
+verification:
+  overview: {pos: [0.42, -0.62, 0.40], look_at: [-0.08, -0.12, 0.05]}   # close view of the pick, images of tools/new_env/pick.py

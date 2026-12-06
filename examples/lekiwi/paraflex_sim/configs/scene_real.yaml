@@ -1,0 +1,5 @@
+# The scene of the real set outputs/real/paraflex-seperate with the ParaFlex robot: the objects of new_env/isaacsim
+# without the scissors, one cube (orange, yellow or white per episode at export), the floor and room colours of the real
+# frames. Fixed layout.
+# Task LeIsaac-LeKiwi-NewEnv-ParaFlex-v0 (tools: --gripper paraflex), REAL_SIM_OFFSET_SET=C.
+base: [scene.yaml, tools.yaml, screws.yaml, real_scene.yaml, paraflex.yaml]

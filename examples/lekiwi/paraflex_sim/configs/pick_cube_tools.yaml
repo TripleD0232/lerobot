@@ -1,0 +1,4 @@
+# Task 1 (stock gripper) with the tools of tools.yaml in the scene. The tools are not a target: they lie at random
+# poses (tools.yaml `random`), clear of the robot start pose and of the cube (randomization.robot_clearance, arm_clearance).
+# Run: tools/new_env/pick.py --config configs/new_env/pick_cube_tools.yaml
+base: [pick_cube.yaml, tools.yaml]

@@ -1,0 +1,107 @@
+# LeIsaac-LeKiwi-NewEnv-v0. Units: m, kg, seconds, degrees. z=up, floor top at z=0, +y = toward the back wall.
+# [P] = placeholder, not a measurement. Values marked "scene.json" are copies of new_env/isaacsim/scene.json
+# (the user's scene; estimates from video). If that file changes, change the copies here.
+name: new_env
+background:                      # scene.json "background" + scene.usda /World/Backdrop (Ground and BackWall, one material)
+  color_srgb: [0.57, 0.46, 0.35]
+  roughness: 0.95                # scene.usda CardboardBrown
+  floor_size: [8.0, 8.0, 0.04]
+  back_wall_y: 0.48
+  wall_height: 2.0
+  wall_thickness: 0.025          # build_scene.py
+physics:                         # scene.json "physics"
+  static_friction: 0.6
+  dynamic_friction: 0.45
+  restitution: 0.0
+  contact_offset: 0.001
+  rest_offset: 0.0
+  dt: 0.008333333333333333       # 120 Hz
+  decimation: 2                  # [P] 60 Hz actions, as the green-table task
+  solver_position_iterations: 16 # [P] robot articulation, as the green-table task
+  solver_velocity_iterations: 4  # [P]
+lighting:                        # scene.usda /World/Lighting
+  dome: {intensity: 1100.0, color: [1.0, 1.0, 1.0]}
+  softbox: {intensity: 2400.0, width: 1.8, height: 1.2, eye: [-0.5, -0.5, 1.8], target: [0.0, 0.2, 0.0]}
+robot:
+  pose: [0.0, -0.70, 0.0]        # [P] x, y, yaw_deg; +y of the robot is forward; 0.64 m in front of the cube
+  travel: 2.0                    # [P] base joint limits: +-travel on both axes of the start frame
+  colors:                        # USER (2026-12-03): white arm, black base. Changes the spawned copy only; lekiwi.usd stays yellow
+    arm: [0.80, 0.80, 0.80]      # [P] linear RGB of the printed parts (white filament)
+    base: [0.03, 0.03, 0.03]     # [P] linear RGB; the value of material_base_black in lekiwi.usd
+    base_links: [base, wheel_back, wheel_left, wheel_right]
+    repaint: [material_a_3d_printed, material_base_white]   # parts of base_links with these materials become black
+    arm_parts: [Base_08q, Passive_Horn, WaveShare]          # [P] parts of the link `base` that belong to the arm: stay white
+  # Limits of arm joints (deg), set on the spawned copy only; lekiwi.usd has shoulder_lift -100..100, elbow_flex -100..90.
+  # The real arm turns further. In sim angles of offset set B (tools/new_env/real_sim.py) its calibration file gives
+  # shoulder_lift -109.5..+89.1 and elbow_flex -97.5..+97.5, and the real rest pose is shoulder_lift -108.8,
+  # elbow_flex 96.3. These limits are wide enough for the sets B and D. If an offset changes, check them again.
+  joint_limits_deg: {shoulder_lift: [-112.0, 100.0], elbow_flex: [-100.0, 98.0]}
+  # all values below: the green-table placeholders (configs/green_table_video/scene.yaml)
+  surface_clearance: 0.003
+  boundary_radius: 0.19
+  virtual_link_mass: 0.1
+  virtual_link_inertia: [0.0001, 0.0001, 0.0001]
+  sleep_threshold: 0.0
+  base_actuator:
+    stiffness: 0.0
+    damping: {base_x: 100.0, base_y: 100.0}
+    effort_limit: {base_x: 30.0, base_y: 30.0}
+    effort_limit_sim: 1000.0
+    velocity_limit_sim: 1.0
+  yaw_actuator:
+    stiffness: 0.0
+    damping: 1000.0
+    effort_limit_sim: 100.0
+    velocity_limit_sim: 1.0
+cameras:                         # policy cameras on the robot, matched to new_env/base.mp4 and new_env/wrist.mp4 (2026-12-03)
+  # Evidence and limits: tools/new_env/README.md, section "Cameras". Pixels are square: f_px = focal_length / horizontal_aperture * width.
+  front:                         # parent prim Robot/base; real base.mp4 is 640x480
+    # x, y: lens face of the camera model in lekiwi.usd (CAD). z: USER measured 2026-12-03, the lens centre is 0.068 m
+    # above the floor; z = 0.068 - robot root height (0.035937 = surface_clearance - collider min z). CAD gave 0.025.
+    pos: [0.0, 0.13, 0.0321]
+    rot: [0.64279, 0.76604, 0.0, 0.0]   # wxyz, opengl. 10 deg up = CAD mount; base.mp4 measures 9.4 deg (26 frames)
+    focal_length: 26.47          # f = 460 px, horizontal FOV 70 deg; base.mp4 measures 467 px (IQR 459-470). Template: 36.5 (53.5 deg)
+    horizontal_aperture: 36.83
+    width: 640
+    height: 480
+  wrist:                         # parent prim Robot/gripper; real wrist.mp4 is 480x640 (portrait)
+    pos: [0.0006, 0.077, -0.028] # lens face of the wrist camera model in lekiwi.usd (CAD)
+    rot: [0.98872, -0.11939, -0.08537, -0.02975]  # wxyz, opengl. CAD direction + (-3.8, -10.1, -2.5) deg, fitted to the jaw outline in wrist.mp4
+    focal_length: 35.30          # [P] f = 460 px, ASSUMED the same lens as the front camera; the jaw outline alone cannot fix it (390-460 fit equally)
+    horizontal_aperture: 36.83
+    width: 480
+    height: 640
+objects:                         # usd: relative to the repository root, never edited. pose: x, y, yaw_deg (scene.json)
+  orange_cube:
+    kind: rigid                  # dynamic body
+    usd: new_env/isaacsim/assets/orange_cube.usd
+    pose: [-0.08, -0.06, -7.0]
+    z: 0.0005                    # scene.json settling gap
+    random: {x: [-0.30, 0.30], y: [-0.20, 0.15], yaw_deg: [-180.0, 180.0]}   # [P]
+  mesh_pen_cup:
+    kind: fixed                  # kinematic body: fixed in an episode, moved only at reset
+    usd: new_env/isaacsim/assets/mesh_pen_cup.usd
+    pose: [-0.23, 0.35, 0.0]
+    random: {x: [-0.35, -0.10], y: [0.25, 0.38], yaw_deg: [-20.0, 20.0]}     # [P]
+  mini_drawers:
+    kind: articulated            # fixed-base articulation: `base` is fixed to the world, joints and drives from the USD
+    base: Housing
+    usd: new_env/isaacsim/assets/mini_drawers.usd
+    pose: [0.17, 0.35, -5.0]
+    random: {x: [0.10, 0.35], y: [0.25, 0.38], yaw_deg: [-20.0, 20.0]}       # [P] drawer fronts face -y at yaw 0
+randomization:
+  enabled: false                 # fixed layout by default; --randomize or LEKIWI_NEW_ENV_RANDOMIZE=1 enables it
+  seed: 6390                     # [P]
+  min_gap: 0.05                  # [P] between the bounding circles of two objects
+  robot_clearance: 0.07          # [P] between an object circle and the robot circle (boundary_radius) at the start pose
+  max_tries: 5000
+  arm_clearance: 0.10            # [P] around an object with random.reach (a pick target): the arm works there
+episode_length_s: 60.0           # [P] no task is defined yet
+verification:                    # tools/new_env/run.py only
+  seconds: 5.0
+  settle_s: 1.0
+  max_shift: 0.002
+  max_dz: 0.002
+  max_speed: 0.02
+  drawer_tolerance: 0.001        # joint position and drawer offset in the housing frame
+  overview: {pos: [0.76, -1.6, 1.1], look_at: [0.0, -0.1, 0.05], width: 1280, height: 720, focal_length: 24.0, horizontal_aperture: 36.0}

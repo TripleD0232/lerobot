@@ -1,0 +1,13 @@
+# Task 1 with the wrist camera on the correct face of the gripper (2026-12-04, new_env_runs/wrist_cal/).
+# The real wrist image has the fixed jaw at the lower right and the moving jaw above it. The camera of scene.yaml gives
+# the opposite order: the outline fit of 2026-12-03 used the closed jaw pair, which looks the same from the two faces.
+# This pose = the scene.yaml pose turned 180 deg about the wrist roll axis, then turned 3.5 and 12.1 deg so that the tip
+# of the fixed jaw is at its pixel of the mean real image (400, 275). Position and focal length are NOT measured:
+# the lens position is the mirrored CAD position, the focal length is the scene.yaml placeholder.
+# Use it with --config for new renders and exports. scene.yaml is not changed: the sets and models made before this
+# file used the old wrist camera.
+base: pick_cube.yaml
+cameras:
+  wrist:
+    pos: [-0.0006, -0.02805, -0.07698]
+    rot: [0.04894, 0.0008, -0.54937, 0.83414]

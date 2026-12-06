@@ -1,0 +1,34 @@
+# "Pick up the tool" of the real set, target the slotted screwdriver, grasped at the middle of its handle.
+# [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+# Run: REAL_SIM_OFFSET_SET=C tools/new_env/pick.py --gripper paraflex --config THIS_FILE ...
+base: real_grab_cube.yaml
+objects:
+  orange_cube:
+    random: {reach: ~, visible: ~}
+  slotted_screwdriver:
+    random:
+      reach: {r: [0.20, 0.46], bearing_deg: [-120.0, 120.0]}   # the handle middle (grasp_offset); as real_grab_cube.yaml
+      visible: ~                     # as real_pick_tool_phillips.yaml
+      seen_at_reset: {min_px: 200}   # [P] as real_pick_tool_phillips.yaml
+task:
+  target_id: slotted_screwdriver
+  instruction: "Pick up the tool"
+  # The real "Pick up the tool" episodes, as real_pick_tool_phillips.yaml
+  idle_s: 0.03
+  pregrasp_s: 1.6
+  descend_s: 1.55
+  close_s: 0.72
+  lift_s: 1.5
+  return_s: 2.15
+  hold_s: 0.17
+  grasp:
+    center_z_bias: 0.0           # not the +0.018 of real_grab_cube.yaml: the handle middle (real 2.01 cm, sim 1.57 cm, in p10-p90)
+    close_clearance_lower: true  # validated 2026-12-06 slotted_close_clearance_v2_6ep: 6/6, 0/2820 below-floor, gripper/length/phases PASS
+    lift_to: {rho_m: 0.216, h_m: 0.200, tilt_deg: -39.1}
+    open_pct: 79.5               # tip gap about 39 mm for the 14 mm handle
+    open_at_s: 0.77
+    open_rise_s: 0.37
+    close_fall_s: 0.27
+  success:
+    lift_m: 0.02                 # paraflex.yaml, not the 0.01 of real_grab_cube.yaml (held tools end at 34-58 mm)
+    tcp_dist_m: 0.06             # the judge measures to the object origin, which is 36 mm from the handle middle

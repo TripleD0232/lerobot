@@ -1,0 +1,4 @@
+# The scene of the real ParaFlex set (scene_real.yaml) with the two boxes in place of the drawers (boxes.yaml).
+# Fixed layout, for tools/new_env/run.py:
+#   REAL_SIM_OFFSET_SET=C tools/new_env/run.py --gripper paraflex --config ../configs/new_env/scene_boxes.yaml --out ...
+base: [scene_real.yaml, boxes.yaml]

@@ -1,0 +1,41 @@
+# "Grab the screw" of the real set, target the M3x6 screw (the other screw, the cube and the tools lie at random poses).
+# [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+# Run: REAL_SIM_OFFSET_SET=C tools/new_env/pick.py --gripper paraflex --config THIS_FILE ...
+base: real_grab_cube.yaml
+robot:
+  # Proportional 0.5x calibration of JAW_DRIVE (preserves 32.7 ms PD lag, zeta=1.0, and effort_limit=11.3 N);
+  # validated across all 5 objects (phillips_ep0 5.47%, M3x10 6/6 hold 2.18%, M3x6 6/6 hold 2.16%, cube ~9.0%).
+  jaw_actuator: {stiffness: 7500.0, damping: 245.0, armature: 2.0}
+objects:
+  orange_cube:
+    random: {reach: ~, visible: ~}     # not the target here
+  m3x6_screw:
+    random:
+      reach: {r: [0.20, 0.46], bearing_deg: [-120.0, 120.0]}   # as real_grab_cube.yaml: cut by grasp_check and the rules
+      visible: ~                 # no geometric rule for the front camera only: seen_at_reset below
+      # USER 2026-12-05: "強迫螺絲在random的時候要讓wrist或是base看得見": at the reset at least min_px pixels of the screw that
+      # nothing hides, in the wrist or the front image (tools/new_env/pick.py target_px); else a new layout.
+      # [P] 20 px: in the start wrist frames of the real set a screw shows about 40-80 px (8 "Grab the screw" episodes;
+      # new_env_runs/real_paraflex/key ep*_start_wrist.png)
+      seen_at_reset: {min_px: 20}
+task:
+  target_id: m3x6_screw
+  instruction: "Grab the screw"
+  # The real "Grab the screw" episodes, as real_grab_cube.yaml (same in real_grab_screw_m3x10.yaml)
+  idle_s: 0.13
+  pregrasp_s: 1.57
+  descend_s: 1.8
+  close_s: 0.97
+  lift_s: 1.43
+  return_s: 1.83
+  hold_s: 0.14
+  grasp:
+    center_z_bias: 0.0           # not the +0.018 of real_grab_cube.yaml: the fin tips 1 mm above the floor need the screw centre
+    close_clearance_lower: true  # validated 2026-12-06 m3x6_v2_k7500_6ep: 6/6, 0/2862 below-floor, hold 2.16%, gripper/length/phases PASS
+    lift_to: {rho_m: 0.210, h_m: 0.123, tilt_deg: -32.3}   # the grasp: tilt -2 deg, 0.200 m
+    open_pct: 58.0               # tip gap about 27.5 mm (MuJoCo model of the source, unbent fins) for the 5.5 mm head
+    open_at_s: 0.77
+    open_rise_s: 0.23
+    close_fall_s: 0.30
+  success:
+    lift_m: 0.02                 # paraflex.yaml, not the 0.01 of real_grab_cube.yaml (held screws end at 45-47 mm)

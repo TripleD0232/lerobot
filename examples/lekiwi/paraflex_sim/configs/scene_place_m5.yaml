@@ -1,0 +1,8 @@
+# The scene of real_place_screws.yaml with the fixed layout: the scene of the real ParaFlex set (scene_real.yaml), the two
+# boxes in place of the drawers (boxes.yaml) and the two M5x40 screws (screws_m5.yaml) in place of the M3 screws [P].
+# For tools/new_env/run.py and tools/new_env/check_screws.py (rest, drop and grasp of the M5x40 screw):
+#   REAL_SIM_OFFSET_SET=C tools/new_env/check_screws.py --config ../configs/new_env/scene_place_m5.yaml --out ...
+base: [scene_real.yaml, boxes.yaml, screws_m5.yaml]
+objects:
+  m3x6_screw: ~
+  m3x10_screw: ~

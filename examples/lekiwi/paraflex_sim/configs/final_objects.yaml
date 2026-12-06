@@ -1,0 +1,58 @@
+# The objects of the user's final scene that are not in other fragments (photos in image/, 2026-12-06): the cutter and
+# the red and blue whiteboard markers (tools/new_env/build_small_objects.py), the grey desk mat as the floor colour, and
+# no cube (USER: "方塊先移除"). A second `base`, not a config on its own (as tools.yaml, boxes.yaml).
+# Open: the scissors (the user confirms later), the size of the mat (the wood floor around it), the room behind the
+# backdrop (the sim wall is grey everywhere).
+# [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+background:
+  # [P] the blue-grey desk mat. The user's photo of the final scene (image/unnamed (3).jpg) gives sRGB medians
+  # 0.61 / 0.66 / 0.70 (right of the robot) and 0.43 / 0.57 / 0.64 (in front of it); this is their mean. Fit it to the
+  # robot cameras when real frames of the mat exist.
+  color_srgb: [0.52, 0.61, 0.67]
+  # [P] the light grey paper backdrop that sweeps down to the mat (same photo: median 0.57 / 0.57 / 0.55 under the room
+  # light). It replaces the white wall; its distance from the robot is not measured (back_wall_y of scene.yaml kept).
+  wall_color_srgb: [0.57, 0.57, 0.55]
+  panel: ~                         # no dark band at the foot of the backdrop in the photo
+  # [P] the black partitions left and right of the mat (same photo; not measured): upright boards from the backdrop
+  # towards the robot, outside the reach of the arm (robot at y -0.70, reach 0.46 m) and outside the object ranges
+  # (|x| <= 0.40 plus the object radius).
+  partitions:
+    - {x: -0.56, y: [-0.45, 0.4675], height: 0.60, thickness: 0.02, color_srgb: [0.07, 0.07, 0.07]}
+    - {x: 0.56, y: [-0.45, 0.4675], height: 0.60, thickness: 0.02, color_srgb: [0.07, 0.07, 0.07]}
+  # [P] the backdrop paper bends down onto the mat (same photo). Radius not measured: 4 cm keeps the curve behind the
+  # boxes of boxes.yaml (back edge y 0.43; the wall face is at 0.4675). Width: between the partitions.
+  sweep: {radius: 0.04, width: 1.10, strips: 8}
+objects:
+  # [P] the boxes anywhere on the mat (the user's photo of the final scene: the green box left in front of the robot,
+  # the blue box at the backdrop); the sampler keeps their bounding circles (0.14 m) off the wall and the other objects.
+  green_box:
+    random: {x: [-0.40, 0.40], y: [-0.15, 0.32], yaw_deg: [-30.0, 30.0]}
+  blue_box:
+    random: {x: [-0.40, 0.40], y: [-0.15, 0.32], yaw_deg: [-30.0, 30.0]}
+  orange_cube: ~                   # USER: removed
+  m3x6_screw: ~                    # the real screws are M5x40 now (USER 2026-12-06); the M5x40 asset comes from another worker
+  m3x10_screw: ~
+  cutter:
+    kind: rigid                    # 136 mm long, 14.7 / 16.3 mm wide (21.0 at the end), 9.8 mm thick (photos and calipers)
+    usd: outputs/assets/small_objects/cutter.usd
+    size: [0.136, 0.0163, 0.0098]
+    pose: [0.10, -0.10, 30.0]      # [P]
+    z: 0.0005
+    # [P] y from -0.35: with the tools' -0.20 the bounding circles of all objects (0.37 m2) did not fit the range and
+    # 29 % of the random layouts failed (scratch CPU check of config.sample_layout); with -0.35, 1 %, and every circle
+    # stays >= 0.28 m from the robot centre (the sampler's robot circle is 0.26 m).
+    random: {x: [-0.40, 0.40], y: [-0.35, 0.32], yaw_deg: [-180.0, 180.0]}
+  marker_red:
+    kind: rigid                    # 133 mm long, 21 mm diameter (photos)
+    usd: outputs/assets/small_objects/marker_red.usd
+    size: [0.133, 0.0212, 0.0212]
+    pose: [-0.05, -0.12, -20.0]    # [P]
+    z: 0.0005
+    random: {x: [-0.40, 0.40], y: [-0.35, 0.32], yaw_deg: [-180.0, 180.0]}   # [P]
+  marker_blue:
+    kind: rigid
+    usd: outputs/assets/small_objects/marker_blue.usd
+    size: [0.133, 0.0212, 0.0212]
+    pose: [-0.25, -0.05, 60.0]     # [P]
+    z: 0.0005
+    random: {x: [-0.40, 0.40], y: [-0.35, 0.32], yaw_deg: [-180.0, 180.0]}   # [P]

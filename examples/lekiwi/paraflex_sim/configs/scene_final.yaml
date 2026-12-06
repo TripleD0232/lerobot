@@ -1,0 +1,11 @@
+# The user's final scene so far (photos in image/, 2026-12-06): the real scene with the two boxes in place of the
+# drawers, the cutter and the two markers, the two M5x40 screws (screws_m5.yaml), no cube, the mat and backdrop colours,
+# the side partitions and the backdrop curve. Fixed layout (--randomize samples one), for tools/new_env/run.py:
+#   REAL_SIM_OFFSET_SET=C tools/new_env/run.py --gripper paraflex --config ../configs/new_env/scene_final.yaml --out ...
+# The scissors wait for the user.
+base: [scene_real.yaml, boxes.yaml, final_objects.yaml, screws_m5.yaml]
+objects:                           # [P] the y range of final_objects.yaml (it comes before screws_m5.yaml in `base`)
+  m5x40_screw_a:
+    random: {y: [-0.35, 0.32]}
+  m5x40_screw_b:
+    random: {y: [-0.35, 0.32]}

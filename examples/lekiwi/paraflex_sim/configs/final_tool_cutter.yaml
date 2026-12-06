@@ -1,0 +1,71 @@
+# "Pick up the tool" then "Place the tool in the blue box" (real set jjjff/lekiwi-all, episodes 8-19, 32-37), target
+# the cutter (the silver/black one of the real set; the white/red second cutter of ep 34 is not modelled). No other tool in the scene (USER
+# 2026-12-06: never more than one tool). final_tool_phillips.yaml, final_tool_slotted.yaml: the same with another tool.
+# [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+# Run: REAL_SIM_OFFSET_SET=C tools/new_env/pick.py --gripper paraflex --config THIS_FILE ...
+base: final_common.yaml
+robot:
+  # Verified M3 v4_tool_cutter + _b: 6/6, Grab hold 4.72% (real cutter 4.31-5.76%), Place empty-jaw hold 1.71% (real 1.68-2.10%).
+  jaw_actuator: {stiffness: 5000.0, damping: 163.33, armature: 1.333}
+objects:
+  slotted_screwdriver: ~
+  phillips_screwdriver: ~
+  m5x40_screw_b: ~
+  cutter:
+    random:
+      reach: {r: [0.20, 0.46], bearing_deg: [-120.0, 120.0]}
+      seen_at_reset: {min_px: 200}   # [P] as the screwdrivers
+  blue_box:
+    random:
+      robot_frame: {forward: [0.28, 0.40], right: [-0.15, 0.15], yaw_deg: [-10.0, 10.0], robot_gap: 0.03,
+                    visible: {camera: front, margin_px: 0, min_area_in_image: 0.5}}
+  # distractors (real tool episodes: markers, the boxes, nothing at all in 4 of 9); [P] probabilities
+  marker_red: {random: {present: 0.4}}
+  marker_blue: {random: {present: 0.4}}
+  m5x40_screw_a: {random: {present: 0.4}}
+  green_box: {random: {present: 0.5}}
+  white_tin: {random: {present: 0.4}}
+task:
+  name: final_tool_cutter
+  target_id: cutter
+  instruction: "Pick up the tool"
+  place_instruction: "Place the tool in the blue box"
+  # grab: real medians idle 0.43, pregrasp 1.40, descend 1.03, close 1.03, lift+return 2.40, end idle 0.40 s [P] guesses
+  idle_s: 0.30
+  pregrasp_s: 1.40
+  descend_s: 1.03
+  close_s: 0.95
+  lift_s: 1.25
+  return_s: 1.6
+  hold_s: 0.15
+  grasp:
+    lift_to: {rho_m: 0.216, h_m: 0.208, tilt_deg: -39.1}   # real highest gripper point after the close: 20.8 cm
+    open_pct: 95.0               # real open command 95.01 (73.97 - p90)
+    open_at_s: 0.73
+    open_rise_s: 0.33
+    close_fall_s: 0.27
+  success:
+    lift_m: 0.02
+  place:
+    container: {id: blue_box, shape: box, release_x: [0.0], half_x: 0.108, half_y: 0.073,
+                floor_z: 0.005, rim_z: 0.055, half_x_outer: 0.115, half_y_outer: 0.08}
+    # [P] tried; the one whose wrist_flex is nearest wrist_flex_deg wins. Not -60: there the tool hung diagonally and fell
+    # out of the box, and one run blew up (gate 2, new_env_runs/final_tasks/NOTES.md)
+    tilts_deg: [0.0, -15.0, -30.0, -45.0]
+    wrist_flex_deg: 8.0         # the real median at the release (dataset deg; sim = +0.3)
+    release_h_m: 0.141           # the real gripper point at the release, 14.1 cm above the floor
+    above_m: 0.08
+    retreat_up_m: 0.09           # the real highest gripper point after the release, 23.5 cm (release 14.1 cm)
+    open_pct: 62.3               # real place open command 62.29
+    # real: open command at 2.77 s, open 0.80 s, length 6.70 s; [P] split of the times
+    # dry run 1 (new_env_runs/final_tasks/dry_run1.txt): open/close ramps 0.45 x the param for 10-90 %, idle and end idle
+    # too long, the retreat too low and too short; changed below [P]
+    idle_s: 0.05
+    carry_s: 1.6
+    lower_s: 0.95
+    open_s: 0.51
+    wait_s: 0.80
+    close_s: 0.29               # real fall 0.23 s / 0.8: a straight ramp at the start of the retreat
+    retreat_s: 0.9
+    home_s: 2.0
+    rest_s: 0.05

@@ -1,0 +1,27 @@
+# MuJoCo only, NOT a file of the Brev package (configs/ otherwise holds copies of its configs/new_env).
+# The user's closed arena (2026-12-06): "把場景改成180*180 封閉的四面黑牆 所有的物件都貼牆放或離牆一段距離，lekiwi只會在
+# 中間移動，就可以省略掉避障，我們真實場景也會這樣放". The objects, colours and mat of scene_final.yaml; its backdrop,
+# sweep and side partitions are replaced by four black walls around a 1.8 x 1.8 m floor. arena.py places the objects
+# along the walls and the robot in the middle.
+# [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+base: scene_final.yaml
+background:
+  back_wall_y: ~
+  sweep: ~
+  partitions: ~
+  arena:
+    centre: [0.0, 0.0]
+    inner_size: [1.8, 1.8]           # USER: 180 x 180 cm
+    height: 0.6                      # [P] as the side partitions of final_objects.yaml
+    thickness: 0.02                  # [P]
+    color_srgb: [0.07, 0.07, 0.07]   # the black of the partitions
+    # object placement (arena.py): gap between an object's footprint and the wall (m). Containers stand against the
+    # wall; the objects to be grasped keep a gap so that the gripper does not hit the wall [P, to be measured]
+    wall_gap: {container: [0.0, 0.01], other: [0.05, 0.12]}
+    corner_margin: 0.03              # [P] between an object and the side wall at a corner
+    min_gap: 0.03                    # [P] between two objects
+    robot_start: {half_size: 0.25, yaw_deg: [-180.0, 180.0]}   # [P] the robot starts within +-0.25 m of the centre
+robot:
+  pose: [0.0, 0.0, 0.0]
+verification:
+  overview: {pos: [0.0, -0.75, 2.9], look_at: [0.0, 0.0, 0.0]}   # from above the south wall, the whole floor in view

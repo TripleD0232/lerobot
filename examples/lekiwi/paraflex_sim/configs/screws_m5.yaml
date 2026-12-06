@@ -1,0 +1,21 @@
+# Two M5x40 socket head screws (USER 2026-12-06: the real set uses M5x40 screws since yesterday, "昨天真實資料集裡面螺絲
+# 換成m5*40"; the user's photos of the green box show two of them in it). Not a config on its own: a `base` of
+# real_place_screws.yaml. The file: tools/new_env/build_m5_screw.py (ISO 4762 nominal, 6.94 g, steel as the M3 screws).
+# [P] = placeholder, not a measurement and not a user decision.
+objects:
+  m5x40_screw_a:
+    kind: rigid                    # one dynamic body; long axis y, head on +y; z = 0 is the lowest point of the head
+    usd: outputs/assets/screws/m5x40_screw.usd
+    size: [0.0085, 0.045, 0.0085]  # head diameter, overall length, head diameter (for the scripted grasp)
+    grasp_offset: [0.0, -0.01374, 0.0]   # the centre of mass of the file (object frame): the screw hangs level
+    pose: [0.025, -0.035, 0.0]     # [P] the default layout (the place of the M3x6 screw in scene.json)
+    z: 0.0005                      # as the M3 screws
+    random: {x: [-0.40, 0.40], y: [-0.20, 0.18], yaw_deg: [-180.0, 180.0]}   # [P] as screws.yaml
+  m5x40_screw_b:
+    kind: rigid
+    usd: outputs/assets/screws/m5x40_screw.usd
+    size: [0.0085, 0.045, 0.0085]
+    grasp_offset: [0.0, -0.01374, 0.0]
+    pose: [0.08, -0.035, 0.0]      # [P]
+    z: 0.0005
+    random: {x: [-0.40, 0.40], y: [-0.20, 0.18], yaw_deg: [-180.0, 180.0]}   # [P]

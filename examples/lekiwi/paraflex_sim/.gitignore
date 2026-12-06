@@ -1,0 +1,6 @@
+# made by export_usd.py and build_scene.py (about 160 MB) and copied from the Isaac package; rebuild, do not commit
+assets/generated/
+assets/paraflex_src/
+assets/*.xml
+# outputs of the example commands of README.md
+out/

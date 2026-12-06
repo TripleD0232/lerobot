@@ -1,0 +1,3 @@
+# Task 1 with the ParaFlex gripper and the tools of tools.yaml in the scene (see pick_cube_tools.yaml).
+# Run: tools/new_env/pick.py --gripper paraflex --config configs/new_env/pick_cube_paraflex_tools.yaml
+base: [pick_cube_paraflex.yaml, tools.yaml]

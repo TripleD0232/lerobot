@@ -1,0 +1,81 @@
+# Put the screws into the green box (USER 2026-12-06: "之後任務是把螺絲放進綠盒子"; any compartment: "vla應該學不起來要放到
+# 哪一個特定的格子 所以先任意一個好了"; "兩顆螺絲都要放進去"). The screws are two M5x40 (USER 2026-12-06: the real set
+# uses M5x40 since yesterday; screws_m5.yaml); the M3 screws are left out of this scene [P]. One episode picks both, one
+# after the other, with the "Grab the screw" pick of real_grab_screw_m3x6.yaml (its phase times, close_clearance_lower,
+# lift_to, open_pct) and puts each into the compartment of the green box that the arm reaches best.
+# The base and the arm are controlled separately: the box is fixed in front of the base, a few cm off and turned because
+# the base does not stop exactly (USER 2026-12-06). The blue box stays as a distractor; boxes.yaml removes the drawers.
+# [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+# Run: REAL_SIM_OFFSET_SET=C tools/new_env/pick.py --gripper paraflex --config THIS_FILE ...
+# Code: leisaac/.../lekiwi_new_env/place_pick.py (controller, judge), config.py place_rest (the boxes and the 2nd screw).
+base: [real_grab_screw_m3x6.yaml, boxes.yaml, screws_m5.yaml]
+robot:
+  # The jaw servo of the robot file (paraflex.yaml; lekiwi_paraflex_soft.json), not the 7500 of the M3 screw configs:
+  # that value was fitted to real hold readings of mostly M5x40 episodes with the M3 screws in the sim, so it is no
+  # calibration for this screw. Real M5x40 "Grab the screw" (episodes 74-99 of outputs/real/paraflex-seperate_c2c56b9):
+  # hold 2.49 % at the end (median; 1.95-3.10), open command median 56 %. The sim hold: HANDBACK_PLACE.md.
+  jaw_actuator: {stiffness: 15000.0, damping: 490.0, armature: 4.0}
+objects:
+  m3x6_screw: ~                    # [P] the M3 screws are not in this scene
+  m3x10_screw: ~
+  m5x40_screw_a:                   # the first target: the rules of the screw in real_grab_screw_m3x6.yaml
+    random:
+      reach: {r: [0.20, 0.46], bearing_deg: [-120.0, 120.0]}   # the grasp point (grasp_offset); cut by grasp_check and the rules
+      visible: ~
+      seen_at_reset: {min_px: 20}  # USER 2026-12-05 (wrist or front image); the M5x40 is larger than the M3 screws
+  m5x40_screw_b:                   # the second target, in reach of the robot pose of the first (config.place_rest)
+    random:
+      reach: {r: [0.20, 0.46], bearing_deg: [-120.0, 120.0]}
+      visible: ~
+      seen_at_reset: {min_px: 20}
+  green_box:
+    size: [0.23, 0.16, 0.055]      # USER: outer size (the sampler keeps its rectangle off the robot)
+    random:
+      # pose relative to the robot (sampler: config.place_rest): the box centre `forward` m ahead of the base centre and
+      # `right` m to the right, the 23 cm side across the robot heading turned by yaw_deg. [P] all four ranges: a box
+      # about 0.33 m ahead and the user's "a few cm off and turned". robot_gap [P]: free distance between the box and the
+      # robot circle (robot.boundary_radius 0.19). At the rest pose the fin tips are 0.182 m ahead of the base centre and
+      # 5 cm above the floor (tools/new_env/place_dry_run.py, forward kinematics): with robot_gap 0.01 the open fins met
+      # the near wall at the rest pose in 2 of 20 dry-run episodes; 0.03 keeps the box at least 0.22 m from the centre.
+      robot_frame: {forward: [0.30, 0.36], right: [-0.03, 0.03], yaw_deg: [-10.0, 10.0], robot_gap: 0.03}
+  blue_box:
+    size: [0.23, 0.16, 0.055]
+    random:
+      # [P] near the green box (left, right or farther ahead), no overlap (randomization.min_gap between the circles)
+      robot_frame: {forward: [0.10, 0.60], right: [-0.55, 0.55], yaw_deg: [-30.0, 30.0], robot_gap: 0.03}
+task:
+  name: place_screws
+  target_id: m5x40_screw_a         # the first target: pick.py takes the reset images and the approach records from it
+  target_ids: [m5x40_screw_a, m5x40_screw_b]   # picked in this order. One screw per episode: [m5x40_screw_a]
+  instruction: "[P] none yet"      # USER 2026-12-06: the instruction comes with the real dataset
+  timeout_s: 45.0                  # [P] two picks and places take about 25 s (tools/new_env/place_dry_run.py)
+  place:
+    # The inside of the green box, box frame (m; origin = centre of the bottom face, x along the 23 cm side), from
+    # tools/new_env/build_boxes.py: inner 0.22 x 0.15 m, ridges 2 mm into it (free space at the crests x +-0.108,
+    # y +-0.073), plates 2 mm at x = +-0.037 (compartments 72 mm, 70 mm at the end crests), bottom top 0.005, rim 0.055.
+    box: {id: green_box, compartments_x: [[-0.108, -0.038], [-0.036, 0.036], [0.038, 0.108]], half_y: 0.073,
+          floor_z: 0.005, rim_z: 0.055, half_x_outer: 0.115, half_y_outer: 0.08}
+    # No real place data yet: every value below is [P], to be fitted to the real set as the pick times were.
+    tilts_deg: [0.0, -15.0]        # [P] jaw tilts of the release, tried in order (0 = fins straight down)
+    open_pct: 58.0                 # [P] the release opening = the grasp opening (task.grasp.open_pct 58; real M5x40 open command 56 %)
+    release_tip_h_m: 0.02          # [P] fin tips this far above the inside bottom at the release (the screw drops 2 cm)
+    rim_clear_m: 0.03              # [P] fin tips this far above the rim on the way in and out
+    # The fins in the plan (lekiwi_paraflex_soft.usd, bounds in the gripper frame): 24 mm wide (+-0.012), and each fin
+    # up to 25 mm thick across the closing direction at its root; the plan keeps them margin_m inside the compartment.
+    fin_half_width_m: 0.012
+    fin_half_depth_m: 0.025
+    margin_m: 0.005                # [P]
+    carry_s: 1.5                   # [P] the end of the lift -> fin tips above the compartment
+    lower_s: 1.0                   # [P] -> fin tips at the release height
+    open_s: 0.4                    # [P] the jaw command from closed to open_pct (the servo of robot.servo limits it)
+    wait_s: 0.5                    # [P] still, open
+    retreat_s: 0.8                 # [P] up to the height of the carry
+    home_s: 1.83                   # [P] to the rest pose; the value of the real return of "Grab the screw" (task.return_s)
+    next_idle_s: 0.0               # [P] idle_s of the second pick (the first keeps the real 0.13 s)
+  success:
+    # all true without a break for held_s (paraflex.yaml 0.4 s); base_shift_m, rest_tol_rad, scene_shift_m as before
+    lift_m: 0.02                   # a target that never rose this high was not picked (reason not_picked)
+    z_tol_m: 0.002                 # [P] a target counts as inside down to this below the inside bottom
+    rest_speed_m_s: 0.01           # [P] every target slower than this
+    open_min_pct: 30.0             # [P] the jaw (paraflex_left_jaw) at least this open
+    box_clear_m: 0.03              # [P] the gripper point outside the box enlarged by this

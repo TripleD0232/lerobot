@@ -1,0 +1,39 @@
+# The tools that the user added to new_env/isaacsim on 2026-12-05: two screwdrivers and scissors. Not a config on its
+# own: a second `base` of scene_tools.yaml, pick_cube_tools.yaml and pick_cube_paraflex_tools.yaml.
+# pose and z: copies of new_env/isaacsim/scene.json. [P] = placeholder, not a measurement and not a user decision.
+physics:
+  # Isaac Lab default: 8. Measured with the three tools and 8 or 12 envs (new_env_runs/paraflex/base_shift_*.log): with
+  # 8 the robot base drifts 2 to 10 cm after the lift in some envs (the solver does not converge); with 32 it does not.
+  gpu_max_num_partitions: 32
+task:
+  success:
+    # the reference for scene_shift_m follows the scene for this long after the reset: the large screwdriver tips
+    # onto its shaft tip when it is released (4.5 mm, measured), and that is not a move by the robot. [P]
+    scene_settle_s: 1.0
+    # [P] pick_cube.yaml has 0.001. The large screwdriver moves 0.8 to 0.9 mm by itself some seconds after the reset
+    # (measured, no robot near it); a hit by the robot moves a tool much more.
+    scene_shift_m: 0.002
+objects:
+  phillips_screwdriver:
+    kind: rigid                  # one dynamic body, 65 g, 168 mm long (handle on +y)
+    usd: new_env/isaacsim/assets/phillips_screwdriver.usd
+    size: [0.0304, 0.168, 0.0303]      # handle diameter, length, height (for the scripted grasp)
+    grasp_offset: [0.0, 0.036, 0.0]    # the middle of the handle (scene.json: handle 96 mm at the +y end), object frame
+    pose: [-0.12, 0.12, -8.0]
+    z: 0.0005
+    random: {x: [-0.40, 0.40], y: [-0.20, 0.18], yaw_deg: [-180.0, 180.0]}   # [P]
+  slotted_screwdriver:
+    kind: rigid                  # one dynamic body, 18 g, 128 mm long
+    usd: new_env/isaacsim/assets/slotted_screwdriver.usd
+    size: [0.014, 0.128, 0.014]
+    grasp_offset: [0.0, 0.0365, 0.0]   # the middle of the handle (handle 55 mm at the +y end)
+    pose: [0.015, 0.12, 5.0]
+    z: 0.0005
+    random: {x: [-0.40, 0.40], y: [-0.20, 0.18], yaw_deg: [-180.0, 180.0]}   # [P]
+  scissors:
+    kind: free_articulated       # two dynamic bodies on a hinge (0 = closed .. 60 deg), no fixed body; drive values of the USD
+    base: HalfA                  # the body that carries the pose (its frame = the frame of the asset)
+    usd: new_env/isaacsim/assets/scissors.usd
+    pose: [0.24, 0.08, -15.0]
+    z: 0.0005
+    random: {x: [-0.40, 0.40], y: [-0.20, 0.18], yaw_deg: [-180.0, 180.0]}   # [P]

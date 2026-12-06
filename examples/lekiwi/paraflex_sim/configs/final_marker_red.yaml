@@ -1,0 +1,72 @@
+# "Grasp the marker" then "Place the marker in the white tin" (real set jjjff/lekiwi-all, episodes 20-31), target the
+# red marker; the blue one is left out (never two markers). final_marker_blue.yaml: the same with the blue marker.
+# The marker goes into the tin rear end first, cap up (real front / wrist frames after the release), the jaws tilted
+# (real wrist_flex at the release -46 .. -11 deg).
+# [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+# Run: REAL_SIM_OFFSET_SET=C tools/new_env/pick.py --gripper paraflex --config THIS_FILE ...
+base: final_common.yaml
+robot:
+  # Verified M2 v5_marker_red_k4200: 6/6, Grab hold 6.58% (real 5.45-6.70%), Place empty-jaw hold 1.78% (real 1.75-2.05%).
+  jaw_actuator: {stiffness: 4200.0, damping: 137.2, armature: 1.12}
+objects:
+  marker_blue: ~
+  m5x40_screw_b: ~
+  marker_red:
+    random:
+      reach: {r: [0.20, 0.46], bearing_deg: [-120.0, 120.0]}
+      seen_at_reset: {min_px: 200}   # [P]
+  white_tin:
+    random:
+      robot_frame: {forward: [0.28, 0.40], right: [-0.15, 0.15], yaw_deg: [-30.0, 30.0], robot_gap: 0.03,
+                    visible: {camera: front, margin_px: 0, min_area_in_image: 0.5}}
+  # distractors (real marker episodes: a screwdriver, nothing in 3 of 6); [P] probabilities
+  m5x40_screw_a: {random: {present: 0.3}}
+  phillips_screwdriver: {random: {present: 0.25}}
+  slotted_screwdriver: {random: {present: 0.25}}
+  cutter: {random: {present: 0.25}}
+  green_box: {random: {present: 0.3}}
+  blue_box: {random: {present: 0.3}}
+task:
+  name: final_marker_red
+  target_id: marker_red
+  instruction: "Grasp the marker"
+  place_instruction: "Place the marker in the white tin"
+  # grab: real medians idle 0.35, pregrasp 1.40, descend 1.22, close 0.92, lift+return 2.33, end idle 0.43 s [P] guesses
+  idle_s: 0.14
+  pregrasp_s: 1.40
+  descend_s: 1.22
+  close_s: 0.85
+  lift_s: 1.2
+  return_s: 1.55
+  hold_s: 0.20
+  grasp:
+    lift_to: {rho_m: 0.216, h_m: 0.232, tilt_deg: -35.0}   # real highest gripper point after the close: 23.2 cm
+    open_pct: 100.0              # real open command 100 (83.83 - p90)
+    open_at_s: 0.57
+    open_rise_s: 0.28
+    close_fall_s: 0.33
+  success:
+    lift_m: 0.02
+  place:
+    # release_y [P]: the front half of the round part (the pens stand at the flat back, y about +0.022)
+    container: {id: white_tin, shape: tin, centre_y: 0.0065, release_y: -0.012, radius: 0.047, outer_radius: 0.05, rim_z: 0.104}
+    object_half_length_m: 0.0665 # the marker, 133 mm
+    # -75 / -90: the marker near upright, into the tin (gate 2: 3 of 3 at -75); at -60 it fell beside the tin (2 of 2)
+    tilts_deg: [-75.0, -90.0]
+    wrist_flex_deg: -17.0        # the real median at the release (dataset deg -48 .. -11); the tilt with the nearest wins
+    rear_above_rim_m: 0.03       # [P] the rear end of the marker this far above the rim at the release
+    above_m: 0.08
+    retreat_up_m: 0.05           # the real highest gripper point after the release 22.2 cm
+    open_pct: 65.0               # inside real place open command 55.45-77.45 (72.6 gave fall_lag_s 0.37 vs real 0.27-0.33; 65.0 gives real median 0.33 s)
+    # real: open command at 2.73 s, open 1.22 s, length 7.07 s; [P] split of the times
+    # dry run 1 (new_env_runs/final_tasks/dry_run1.txt): open/close ramps 0.45 x the param for 10-90 %, idle and end idle
+    # too long, the retreat too low and too short; changed below [P]
+    idle_s: 0.20
+    carry_s: 1.6
+    lower_s: 1.0
+    open_s: 0.49
+    wait_s: 1.22
+    close_s: 0.28               # real fall 0.22 s / 0.8: a straight ramp at the start of the retreat
+    retreat_s: 0.9
+    home_s: 2.0
+    rest_s: 0.20

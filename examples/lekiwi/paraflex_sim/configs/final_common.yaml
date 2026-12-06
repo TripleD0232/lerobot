@@ -1,0 +1,108 @@
+# The common part of the six paired tasks of the real set jjjff/lekiwi-all in the user's final scene (USER 2026-12-06,
+# with the real set: the held object as in the real set, objects and containers turned at random, the place point in the
+# front camera, diverse scenes with distractors but never two objects of the target's category). Not a config on its
+# own: the `base` of configs/new_env/final_*.yaml. Real-data numbers: new_env_runs/real_lekiwi_all/REAL_SPEC.md and
+# compare_real.py on the real set (new_env_runs/final_tasks/NOTES.md).
+# Code: leisaac/.../lekiwi_new_env/final_tasks.py (task.controller: final), config.py (random.present, robot.random.box,
+# robot_frame.visible).
+# [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+base: [real_grab_cube.yaml, boxes.yaml, final_objects.yaml, screws_m5.yaml]
+randomization:
+  arm_clearance: 0.03            # [P] not 0.10: the container stands in front of the robot near the target (real start frames)
+  park: {x0: -1.5, dx: 0.3, y: -2.6}   # absent optional objects (random.present): a row 1.9 m behind the robot start, out of both cameras
+robot:
+  # The real base does not move in these episodes (all base velocities 0, the front background still). The sim base is
+  # velocity driven with damping only (scene.yaml: stiffness 0, damping 100): the reaction of the arm swing at the real
+  # speed moved it 8-11 mm in the carry to the box and left 4-7 mm (gate 1, new_env_runs/final_tasks/NOTES.md). [P] 10 x
+  # the damping, same effort limit; no stiffness (its target would be the default base pose, not the start pose).
+  base_actuator: {damping: {base_x: 1000.0, base_y: 1000.0}}
+  random:
+    # [P] the robot centre stays between the side partitions (x +-0.56, robot radius 0.19) and in front of the mat;
+    # the heading and the no_void rule of pick_cube.yaml stay
+    box: {x: [-0.30, 0.30], y: [-0.95, -0.35]}
+objects:
+  mesh_pen_cup: ~                # the same cup under the name of the real task ("the white tin"), with loose pens
+  white_tin:
+    kind: fixed
+    usd: new_env/isaacsim/assets/mesh_pen_cup.usd
+    size: [0.10, 0.094, 0.104]
+    pose: [-0.23, 0.35, 0.0]
+    random: {x: [-0.40, 0.40], y: [-0.15, 0.32], yaw_deg: [-30.0, 30.0]}   # [P]
+  # the loose pens of the tin (real: always 2-4 pens; USER 2026-12-06: decoration, but dynamic: they may move when
+  # the gripper or the marker hits them). Put into the tin at every reset (config.place_inside), leaning back, then
+  # they settle (task.success.scene_settle_s); not in the scene shift of the judge. tools/new_env/build_faces_and_pens.py.
+  # [P] three pens, their places near the flat back (+y) of the tin and the lean; the front half stays free for the marker.
+  pen_0:
+    kind: rigid
+    usd: outputs/assets/small_objects/pen_black.usd
+    size: [0.01, 0.01, 0.14]
+    pose: [-0.25, 0.372, 0.0]
+    z: 0.004
+    random: {inside: {of: white_tin, at: [-0.020, 0.022], jitter: 0.003, lean_deg: [2.0, 4.0]}}
+  pen_1:
+    kind: rigid
+    usd: outputs/assets/small_objects/pen_blue.usd
+    size: [0.01, 0.01, 0.14]
+    pose: [-0.23, 0.372, 0.0]
+    z: 0.004
+    random: {inside: {of: white_tin, at: [0.0, 0.024], jitter: 0.003, lean_deg: [2.0, 4.0]}}
+  pen_2:
+    kind: rigid
+    usd: outputs/assets/small_objects/pen_black.usd
+    size: [0.01, 0.01, 0.14]
+    pose: [-0.21, 0.372, 0.0]
+    z: 0.004
+    random: {inside: {of: white_tin, at: [0.020, 0.022], jitter: 0.003, lean_deg: [2.0, 4.0]}}
+  green_box:
+    size: [0.23, 0.16, 0.055]    # USER: outer size
+  blue_box:
+    size: [0.23, 0.16, 0.055]
+  phillips_screwdriver:
+    tip_axis: [0.0, -1.0]        # handle on +y: the tip is -y
+    # [P] the rear half of the handle (-0.012 .. 0.084), real: "close to the butt end". Not +0.055: there the handle is
+    # 30 mm (colliders Handle_02-04, y 0.044-0.077) and the hold read 7.72 / 11.83 % (gate 1) against real 4.58-8.69 %
+    grasp_offset: [0.0, 0.045, 0.0]
+    random: {y: [-0.35, 0.32]}
+  slotted_screwdriver:           # the small screwdriver with the clear blue handle of the real set
+    tip_axis: [0.0, -1.0]
+    grasp_offset: [0.0, 0.050, 0.0]   # [P] near the butt (handle 0.009 .. 0.064)
+    random: {y: [-0.35, 0.32]}
+  cutter:
+    # USER 2026-12-06: one cutter with two faces (silver slider up, real ep 32 / 36; white with the red label up, ep 34):
+    # face a here and as a distractor; final_tool_cutter_b.yaml has face b (tools/new_env/build_faces_and_pens.py)
+    usd: outputs/assets/small_objects/cutter_face_a.usd
+    tip_axis: [-1.0, 0.0]        # blade at -x (tools/new_env/build_small_objects.py)
+    grasp_offset: [0.045, 0.0, 0.0]   # [P] the rear of the body, next to the black end (real: gripped at the rear end)
+  marker_red:
+    tip_axis: [-1.0, 0.0]        # cap at -x: the cap to the wrist-image left (5 of 6 real episodes)
+    grasp_offset: [0.020, 0.0, 0.0]   # [P] the rear half of the body (real: "the body, rear half")
+  marker_blue:
+    # USER 2026-12-06: one blue marker with two faces (white label up, real ep 26; blue band up, ep 28 / 30): face a
+    # here and as a distractor; final_marker_blue_b.yaml has face b
+    usd: outputs/assets/small_objects/marker_blue_face_a.usd
+    tip_axis: [-1.0, 0.0]
+    grasp_offset: [0.020, 0.0, 0.0]
+  m5x40_screw_a:
+    tip_axis: [0.0, -1.0]        # head on +y: the shank end is -y; the head towards the front camera at rest (real ep 0, 2)
+  # no scissors (USER via the Cosmos reply, handoff_isaac_reply/隊友回覆_20261206.md: "tool = phillips, flat screwdriver,
+  # cutter only; scissors not in the scene"); real_scene.yaml already drops them
+task:
+  controller: final
+  timeout_s: 30.0                # [P] a grab and a place take about 15 s
+  grasp:
+    # the real grab pan (dataset deg, p1-p99 of the three grab tasks: -37 .. +17) in sim angles (offset set C: +8.83)
+    # with the 5 deg IK margin of lekiwi_scene.scripted: the plan stays in -28.2 .. +25.8
+    ik_limits_deg: {shoulder_pan: [-33.2, 30.8]}
+    # the real wrist roll at the close (dataset -108 .. +70, REAL_SPEC.md section 3) in sim angles (offset set C: +7.2)
+    roll_window_deg: [-101.0, 77.0]
+    tilts_deg: [0.0, -15.0, -30.0]
+    center_z_bias: 0.0
+    close_clearance_lower: true  # floor-safe closing lowering for tilted grasps (eliminates marker/tool high-pinch roll misses)
+  success:
+    tcp_dist_m: 0.03             # [P] grasp point to TCP while held (the judge of final_tasks.py measures from the grasp point)
+    z_tol_m: 0.003               # [P]
+    rest_speed_m_s: 0.01         # [P] as real_place_screws.yaml
+    box_clear_m: 0.02            # [P] the gripper point outside the container enlarged by this at the end
+    # [P] the place success holds this long (not held_s 0.4): the real place episodes end 0.33 s (median; tool, screw)
+    # after the arm is back within 3 deg of its last pose
+    place_held_s: 0.25

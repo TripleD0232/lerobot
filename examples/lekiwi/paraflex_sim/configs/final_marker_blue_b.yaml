@@ -1,0 +1,9 @@
+# "Grasp the marker" / "Place the marker in the white tin" with the blue marker on its other face: the blue band with the
+# large white text up (real ep 28 end, ep 30; USER 2026-12-06: the same marker, the other face). Else as final_marker_blue.yaml.
+# Run: REAL_SIM_OFFSET_SET=C tools/new_env/pick.py --gripper paraflex --config THIS_FILE ...
+base: final_marker_blue.yaml
+objects:
+  marker_blue:
+    usd: outputs/assets/small_objects/marker_blue_face_b.usd
+task:
+  name: final_marker_blue_b

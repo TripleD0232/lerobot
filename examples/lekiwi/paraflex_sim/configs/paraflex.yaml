@@ -1,0 +1,69 @@
+# The ParaFlex gripper (soft fins) in place of the stock gripper, set up as the real robot of the dataset
+# outputs/real/paraflex-seperate (2026-12-05). Not a config on its own: a `base` of the configs with the ParaFlex gripper.
+# Run them with the task LeIsaac-LeKiwi-NewEnv-ParaFlex-v0 (tools: --gripper paraflex) and REAL_SIM_OFFSET_SET=C;
+# the task LeIsaac-LeKiwi-NewEnv-v0 stops with an error when robot.usd is set.
+# [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+robot:
+  # made by tools/new_env/build_lekiwi_paraflex.py; the .json next to it has the jaw actuator, the gripper point and
+  # the wrist camera frame
+  usd: outputs/assets/lekiwi_paraflex/lekiwi_paraflex_soft.usd
+  # The rest pose of the real set (100-episode revision c2c56b9, outputs/real/paraflex-seperate_c2c56b9): the median of its
+  # 100 first frames, dataset angles [-4.703, -103.78, 96.44, 77.626, 8.835] deg minus offset set C (tools/new_env/real_sim.py)
+  # = [4.13, -109.36, 96.04, 77.89, 16.04] deg, in rad. The 6th value is the opening of one jaw in m: the real gripper value
+  # at the start, 2.02 % (median), is -0.00116 m in the map of the source model. (32-episode set: pan 7.52, roll 12.97 deg.)
+  # shoulder_lift -109.36 is below the -100 of lekiwi.usd: scene.yaml robot.joint_limits_deg (-112) widens it.
+  arm_start: [0.0721, -1.9087, 1.6763, 1.3594, 0.2800, -0.00116]
+  # The real arm rests at arm_start; in the sim five pairs of links touch there: shoulder-lower_arm (convex hulls,
+  # new_env_runs/real_paraflex/rest_overlap.py), upper_arm-base and gripper-shoulder (contact sensor, 38 N each when held,
+  # new_env_runs/real_paraflex/rest_contacts.py). With them the sim pushed the arm 9 deg (lift) and 13 deg (wrist_flex)
+  # away and the base 7.8 cm; then wrist-shoulder (26 N) and wrist-upper_arm (11-16 N, elbow 1.4 deg off) touched. The sim
+  # robot folds less than the real one (convex hulls of the lekiwi.usd links; not solved).
+  # These pairs do not collide in the sim; they are out of view of both cameras at the rest pose.
+  no_collision: [[shoulder, lower_arm], [upper_arm, base], [gripper, shoulder], [wrist, shoulder], [wrist, upper_arm]]
+  # USER 2026-12-05: "夾爪讀值要跟真機一致". The follower gripper of the real set follows the leader command (state col 5 vs
+  # action col 5, 100 episodes, new_env_runs/real_tasks/timing/servo_fit.py): 5 frames later (0.167 s at 30 fps, one of
+  # them the recording order: the state is read before the action is sent) at 100 %/s at most; RMSE 2.0 %. A first-order
+  # low-pass fits worse (4.5 % at its best: tau 0.32 s and 3 frames). The state reads 96.77 % at most (median of the cube
+  # episodes; the leader at 100 %). The sim jaw (task LeIsaac-LeKiwi-NewEnv-ParaFlex-v0: action term ServoJawAction)
+  # takes the target through this model; the recorded action stays the command. dead_s: the sim adds one 60 Hz step of
+  # recording order and its jaw PD lags damping / stiffness = 33 ms: 0.167 - 0.017 - 0.033.
+  servo: {dead_s: 0.117, rate_pct_s: 100.0, max_pct: 96.8}
+physics:
+  # 240 Hz physics, 60 Hz control (decimation 4): the soft fins with the armature of the source model (robot json
+  # fin_armature_factor 1) need it; at 120 Hz the fins needed 25 x the armature, vibrated while the arm folded back and
+  # dropped held screws (new_env_runs/real_tasks/HANDBACK_A.md section 16).
+  dt: 0.004166666666666667
+  decimation: 4
+  solver_position_iterations: 32 # the soft fins need 32 (tools/new_env/README.md)
+cameras:
+  wrist:                         # pos and rot come from the .json of the robot file (frame of the URDF of the source)
+    # The real set stores the wrist image landscape 640 x 480 with the gripper body on the right and the fins pointing
+    # left: a camera roll of -90 deg gives that (new_env_runs/real_paraflex/roll/roll_sheet.jpg); no turn in the export.
+    width: 640
+    height: 480
+    roll_deg: -90.0
+    focal_length: 19.73          # [P] the source model: 70 deg vertical field of view (f = 343 px); the real lens is not fitted yet
+task:
+  return_to_start: [0.0721, -1.9087, 1.6763, 1.3594, 0.2800]   # the episode ends at the rest pose, as in the real set
+  grasp:
+    # The close command of the real set: the leader command in the last second of an episode, median of the 100 episodes
+    # 1.294 % (91 % of them between 1.0 and 1.7). The real follower then reads (medians, p10-p90): screw 2.29 % (1.98-3.04),
+    # tool 3.97 % (2.21-5.97, both handles), cube 8.62 % (7.28-10.57). (32-episode set: 1.385 %; real_grip.txt.)
+    close_pct: 1.29
+    # Joint limits of the scripted plan (sim angles, deg), so that the edges of the generated positions are the edges
+    # of the real arm: the intersection of the calibrated range of the real motors (LeRobot writes range_min / range_max
+    # as the motor position limits; live calibration, in sim angles with offset set C: pan -110.07..127.74, lift
+    # -110.07..98.90, elbow -97.45..96.66, wrist_flex -102.33..102.86, roll +-180) and the sim joint limits (lekiwi.usd
+    # pan +-110, wrist_flex +-95, roll +-160; scene.yaml robot.joint_limits_deg lift -112..100, elbow -100..98).
+    # The plan keeps lekiwi_scene.scripted.IK_MARGIN (5 deg) inside them.
+    ik_limits_deg: {shoulder_pan: [-110.0, 110.0], shoulder_lift: [-110.07, 98.90], elbow_flex: [-97.45, 96.66], wrist_flex: [-95.0, 95.0]}
+  success:
+    # The episode ends at the rest pose with the object held; there the held cube is 37-39 mm above the floor (set P,
+    # new_env_runs/real_tasks_t1_real_grab_cube.log), under the 0.05 of pick_cube.yaml (made for the stock rest pose).
+    lift_m: 0.02                 # [P] the measured height minus a margin
+    # The real episodes end 0.77 s (p10-p90 0.50-1.17) after the arm comes within rest_tol_rad (0.1) of its last pose
+    # (tools/new_env/compare_real.py at_rest_s); the demos have the real phase times, so 1.0 s at rest never comes.
+    held_s: 0.4                  # [P] under the real p10 and the 0.7 s of the dry run (the sim arm lags its command)
+export:
+  wrist_rotation: none
+  offset_set: C                  # tools/new_env/to_lerobot.py stops when REAL_SIM_OFFSET_SET is another set

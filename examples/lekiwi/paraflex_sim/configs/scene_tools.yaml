@@ -1,0 +1,2 @@
+# The scene of scene.yaml with the tools of tools.yaml, at the poses of new_env/isaacsim/scene.json (fixed layout).
+base: [scene.yaml, tools.yaml]

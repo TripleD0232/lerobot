@@ -1,0 +1,9 @@
+# Task 1 with the ParaFlex gripper (soft fins): task LeIsaac-LeKiwi-NewEnv-ParaFlex-v0. Only the keys that differ
+# from pick_cube.yaml and paraflex.yaml. [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+# Run: tools/new_env/pick.py --gripper paraflex --config configs/new_env/pick_cube_paraflex.yaml
+base: [pick_cube.yaml, paraflex.yaml]
+task:
+  grasp:
+    center_z_bias: 0.0           # [P] the gripper point goes to the cube centre + this
+    roll_prefer_deg: 0.0         # at wrist roll 0 the jaws are left and right of the cube; +-45 deg for the cube yaw
+    tilts_deg: [0.0, -15.0, -30.0]

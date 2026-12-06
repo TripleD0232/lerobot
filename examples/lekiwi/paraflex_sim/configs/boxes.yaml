@@ -1,0 +1,15 @@
+# USER 2026-12-06: "建立一個長寬高23*16*5.5公分的綠色跟藍色的盒子 另外綠色盒子23公分那邊用透明板子平分成三份 移除掉三層抽屜".
+# A second `base` of other configs, not a config on its own (as tools.yaml). It takes the drawers out and adds two open
+# boxes (outer 0.23 x 0.16 x 0.055 m, tools/new_env/build_boxes.py). The green box has two transparent plates: three
+# equal compartments along its 23 cm side.
+# [P] = placeholder: a choice of this file, not a measurement and not a user decision.
+objects:
+  mini_drawers: ~                  # USER: removed
+  green_box:
+    kind: fixed                    # static colliders, moved only at a reset (as the pen cup)
+    usd: outputs/assets/boxes/green_box.usd
+    pose: [0.20, 0.35, 0.0]        # [P] x, y, yaw_deg: at the wall side, where the drawers stood; the 23 cm side along x
+  blue_box:
+    kind: fixed
+    usd: outputs/assets/boxes/blue_box.usd
+    pose: [-0.05, 0.35, 0.0]       # [P] beside the green box, 2 cm between them

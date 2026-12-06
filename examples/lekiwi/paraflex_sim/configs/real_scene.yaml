@@ -1,0 +1,22 @@
+# The look of the real set outputs/real/paraflex-seperate (2026-12-05). Not a config on its own: a `base` after
+# scene.yaml, tools.yaml and screws.yaml (see scene_real.yaml). Colours are sRGB 0..1; [P] = placeholder.
+# Measured on the real key frames (new_env_runs/real_paraflex/key, medians of 3 to 5 episodes):
+#   floor in the wrist view (140, 132, 121) / 255, in the front view (174, 165, 151) / 255; partitions (17-21) / 255;
+#   wall and curtains (193-202, 198-206, 203-214) / 255.
+background:
+  color_srgb: [0.55, 0.52, 0.47]       # [P] floor albedo = the median floor colour of the real wrist view (first estimate)
+  roughness: 0.95
+  wall_color_srgb: [0.80, 0.81, 0.84]  # white wall and curtains of the real room
+  panel:                               # the dark partitions along the back of the real room, as a band at the wall foot
+    height: 0.25                       # [P] chosen so that the band ends near the image row of the real band (ep18 start)
+    color_srgb: [0.07, 0.07, 0.07]
+objects:
+  scissors: ~                          # USER 2026-12-05: "可以先不用放剪刀"
+  orange_cube:
+    # USER 2026-12-05: "方塊要保留橘色 三個顏色random". One cube; tools/new_env/to_lerobot.py paints it in one of these
+    # colours per episode (the physics of the three is the same). The scripted runs keep the orange of the file: pick.py
+    # finds the cube by its orange pixels.
+    color_choices:
+      - [1.00, 0.31, 0.04]             # the orange of orange_cube.usd
+      - [0.98, 0.80, 0.08]             # [P] the yellow cube of the real set, by eye
+      - [0.93, 0.93, 0.91]             # [P] the white cube of the real set, by eye
