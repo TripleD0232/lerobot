@@ -1,6 +1,8 @@
-# made by export_usd.py and build_scene.py (about 160 MB) and copied from the Isaac package; rebuild, do not commit
-assets/generated/
-assets/paraflex_src/
+# scene XMLs composed by build_scene.py (ParaFlexLeKiwiSim rebuilds a missing one); do not commit
 assets/*.xml
+# assets/generated/ and assets/paraflex_src/ are committed, meshes in Git LFS (see assets/.gitattributes);
+# un-ignore what the repository's .gitignore drops (*.stl, *.xml)
+!assets/**/*.stl
+!assets/paraflex_src/*.xml
 # outputs of the example commands of README.md
 out/

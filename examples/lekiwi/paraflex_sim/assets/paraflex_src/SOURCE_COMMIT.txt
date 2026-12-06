@@ -1,0 +1,2 @@
+1ab50db74763c2b00b6c58332df1f78316a91136
+https://github.com/FrederikHasecke/paraflex-gripper (copied 2026-12-04: LICENSE, NOTICE, README.md, simulation/assets, simulation/so101_paraflex.urdf, simulation/README.md; 2026-12-05: simulation/*.xml, simulation/tools/*.py)

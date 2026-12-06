@@ -1,0 +1,31 @@
+ParaFlex Gripper
+Copyright 2026 ParaFlex Gripper contributors
+
+This project is a gripper remix for the SO-101 robot-arm platform and
+acknowledges the following upstream projects and their contributors:
+
+SO-100 / SO-101 (The Robot Studio)
+https://github.com/TheRobotStudio/SO-ARM100/tree/a758567c3978dfeefe282ede0500085a48fe8f78
+Robot-arm platform, mounting reference and the optional wrist camera mount.
+Reference revision: a758567c3978dfeefe282ede0500085a48fe8f78
+License: Apache License 2.0 (upstream LICENSE).
+
+Parallel Jaw Gripper (Norma Core)
+https://github.com/norma-core/norma-core/tree/0d17bb300d712eeb5437d41ddb95ce380b5384e6/hardware/pgripper
+Parallel-jaw gripper remix source.
+Reference revision: 0d17bb300d712eeb5437d41ddb95ce380b5384e6
+License: Apache License 2.0 (hardware/pgripper/LICENSE).
+
+XLeRobot (Vector-Wangel and contributors)
+https://github.com/Vector-Wangel/XLeRobot/tree/b017b5e6354bd9f61f4247a920c72622ca0aade0/hardware
+Soft-finger gripper remix source.
+Reference revision: b017b5e6354bd9f61f4247a920c72622ca0aade0
+License: Apache License 2.0 (upstream LICENSE).
+
+File-specific sources and modifications are recorded in the
+<file>.changes.md notice next to each upstream-derived file in STL/ and
+simulation/assets/paraflex/, and in simulation/assets/so101/SOURCE.md.
+
+Original authors retain copyright in their respective contributions.
+See docs/ATTRIBUTION.md for source and license links, and LICENSE for the
+Apache License 2.0 text. These credits do not imply upstream endorsement.

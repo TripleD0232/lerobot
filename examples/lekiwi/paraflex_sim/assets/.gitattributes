@@ -1,0 +1,2 @@
+# meshes of the exported Isaac scene (export_usd.py) in Git LFS; *.stl is already LFS by the repository's .gitattributes
+*.obj filter=lfs diff=lfs merge=lfs -text

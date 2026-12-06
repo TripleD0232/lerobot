@@ -27,12 +27,16 @@ real sets run unchanged.
 | `arena.py` | Layouts of the closed arena (`configs/arena_final.yaml`, MuJoCo only): objects along the walls, robot in the middle. |
 | `view.py` | Viewer window for any config, optional base driving. |
 | `configs/` | The Isaac configs (`configs/new_env/*.yaml`), unchanged, plus `arena_final.yaml` (MuJoCo only, not on Brev). |
-| `assets/paraflex_src/` | The ParaFlex MuJoCo model and meshes (FrederikHasecke/paraflex-gripper, Apache-2.0, see its `LICENSE`, `NOTICE`), copied from the Isaac package by `export_usd.py`; not in git (the repository ignores `*.stl`, `*.xml`). |
+| `assets/paraflex_src/` | The ParaFlex MuJoCo model and meshes (FrederikHasecke/paraflex-gripper, Apache-2.0, see its `LICENSE`, `NOTICE`), copied from the Isaac package by `export_usd.py`. |
+| `assets/generated/`, `assets/paraflex_src/` | Committed as written by `export_usd.py` (about 325 MB, meshes in Git LFS, `assets/.gitattributes`): `git lfs pull` after the clone is enough to run the sim. The LeKiwi meshes come from LeIsaac (Apache-2.0, `generated/LICENSE.leisaac`). |
 
 ## Setup
 
 ```bash
-# 1. once: copy the Isaac package from the Brev instance (read only there; another worker uses its GPU) and export it
+# 0. the exported assets are in the repository (Git LFS): fetch them
+git lfs install && git lfs pull --include "examples/lekiwi/paraflex_sim/assets/**"
+# 1. only to re-export them (Isaac scene changed): copy the Isaac package from the Brev instance
+#    (read only there; another worker uses its GPU) and export it
 rsync -a --delete --exclude new_env_runs --exclude outputs/real_lekiwi_all \
     paraflex-isaacsim:claude/suite_pkg/lekiwi_paraflex_newenv/ ~/paraflex_ref/lekiwi_paraflex_newenv/
 uv venv ~/paraflex_ref/.venv-usd --python 3.12 && VIRTUAL_ENV=~/paraflex_ref/.venv-usd uv pip install usd-core numpy
