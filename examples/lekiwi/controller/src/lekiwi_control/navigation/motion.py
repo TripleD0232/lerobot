@@ -65,7 +65,9 @@ async def drive_straight(port: MotionPort, distance: float, speed: float) -> Per
     """Drive `distance` m along the current heading (negative = backward), by odometry."""
     p = port.latest()
     start, yaw = (p.odom.x, p.odom.y), p.odom.yaw
-    t0 = p.t
+    # The timeout clock starts at the first tick of THIS move: port.latest() may be minutes old (the operator
+    # answering Pass/Fail in step mode), which once timed a 22 cm return out after 1 s (real robot, 2026-12-07).
+    t0: float | None = None
     limit = abs(distance) / max(1e-3, speed) * 3 + 5
     blocked = 0
     while True:
@@ -73,13 +75,15 @@ async def drive_straight(port: MotionPort, distance: float, speed: float) -> Per
         rem = distance - done
         if abs(rem) <= 0.005:
             return p
-        if p.t - t0 > limit:
+        if t0 is not None and p.t - t0 > limit:
             raise NavError(f"drive_straight timed out ({rem:+.3f} m left; guard: {', '.join(p.guard_reasons) or 'none'})")
         blocked = blocked + 1 if "keep_in_stop" in p.guard_reasons else 0
         if blocked > 5:
             raise NavError(f"keep-in boundary reached ({rem:+.3f} m left)")
         v = math.copysign(min(speed, max(0.01, abs(rem) / max(port.dt, 1e-3))), rem)
         p = await port.act(v, 0.0, 0.0)
+        if t0 is None:
+            t0 = p.t
 
 
 async def return_to_centre(port: MotionPort, cfg: CircleConfig, face_yaw: float | None = None,
@@ -91,7 +95,7 @@ async def return_to_centre(port: MotionPort, cfg: CircleConfig, face_yaw: float 
     to face the centre and drive forward. Never sideways, never backward into unseen space.
     mode `omni`: drive straight there without turning (sideways / backward as needed)."""
     p = port.latest()
-    t0 = p.t
+    t0: float | None = None  # omni timeout: from the first tick of this return (see drive_straight)
     d0 = math.hypot(p.odom.x, p.odom.y)
     if mode == "forward":
         how = "none"
@@ -113,12 +117,14 @@ async def return_to_centre(port: MotionPort, cfg: CircleConfig, face_yaw: float 
         d = math.hypot(p.odom.x, p.odom.y)
         if d <= cfg.centre_tol_m:
             break
-        if p.t - t0 > cfg.return_timeout_s:
+        if t0 is not None and p.t - t0 > cfg.return_timeout_s:
             raise NavError(f"return to centre timed out ({d:.2f} m away)")
         sp = min(cfg.max_speed_m_s, max(cfg.min_speed_m_s, cfg.k_lin * d))
         wx, wy = -p.odom.x / d * sp, -p.odom.y / d * sp
         c, s = math.cos(p.odom.yaw), math.sin(p.odom.yaw)
         p = await port.act(c * wx + s * wy, -s * wx + c * wy, 0.0)
+        if t0 is None:
+            t0 = p.t
     if face_yaw is not None:
         p = await turn_to(port, face_yaw, cfg)
     return {"from_m": round(d0, 3), "residual_m": round(math.hypot(p.odom.x, p.odom.y), 3), "mode": "omni"}
