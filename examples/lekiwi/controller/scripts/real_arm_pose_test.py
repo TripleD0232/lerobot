@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """SUPERVISED arm-pose test on the real LeKiwi (before the first contest run). MOVES THE ARM.
 
-Runs the contest's own `arm_pose` skill, one pose at a time: carry -> home -> carry (the poses the
+Runs the contest's own `arm_pose` skill, one pose at a time: home -> carry -> home (the poses the
 contest mission uses around every VLA call; core.config.ARM_POSES / script.poses). The gripper is
-kept as it is (`gripper: hold`). The base is held at zero. No VLA, no driving.
+kept as it is (`gripper: hold`). The base is held at zero. No VLA, no driving. After every pose it
+saves a photo of the wrist and front cameras to logs/arm_<pose>_<HHMMSS>_<camera>.jpg.
+
+Tuning the carry pose (e.g. wrist camera looking straight ahead): --carry changes joints of the carry
+pose for this run only, and prints the configs/local.yaml block to keep it:
+
+    python scripts/real_arm_pose_test.py --ip <pi ip> --i-am-supervising --carry elbow_flex=70,wrist_flex=20
 
 Run only with a person at the robot, hand on the power switch, free space around the arm, and the
 dashboard / teleop / lerobot-rollout NOT connected (they share the host's sockets).
 
-    python scripts/real_arm_pose_test.py --ip <pi ip> --i-am-supervising
+    python scripts/real_arm_pose_test.py --ip <pi ip> --i-am-supervising   # carry of the config
     python scripts/real_arm_pose_test.py --dry-run --yes      # fake robot (arm follows commands), no network
 
 The gates real.motion.enabled + arm_enabled are switched on for THIS process only (configs/local.yaml
@@ -21,18 +27,47 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from lekiwi_control.core.config import load_config  # noqa: E402
+from lekiwi_control.core.config import ARM_KEYS, load_config  # noqa: E402
 from lekiwi_control.core.runtime import Runtime  # noqa: E402
 
 DONE = ("SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED")
-STEPS = (("carry", "contest start pose: wrist up, front camera clear"),
-         ("home", "where every pick / place demo starts"),
-         ("carry", "back to the travel pose"))
+STEPS = (("home", "rest pose, where every pick / place demo starts"),
+         ("carry", "travel pose, held while driving"),
+         ("home", "back to rest, as at the start and the end of a mission"))
+
+
+def parse_carry(spec: str, base: dict[str, float]) -> dict[str, float]:
+    """'elbow_flex=70,wrist_flex=20' -> the carry pose with those joints changed."""
+    out = dict(base)
+    names = {k.removeprefix("arm_").removesuffix(".pos"): k for k in ARM_KEYS}
+    for part in filter(None, (p.strip() for p in spec.split(","))):
+        name, _, val = part.partition("=")
+        if name.strip() not in names:
+            raise SystemExit(f"--carry: unknown joint {name!r} (one of {', '.join(names)})")
+        out[names[name.strip()]] = float(val)
+    return out
+
+
+def save_photos(rt: Runtime, pose: str) -> list[str]:
+    import cv2  # noqa: PLC0415
+
+    saved = []
+    stamp = time.strftime("%H%M%S")
+    for cam in ("wrist", "front"):
+        fr = rt.observed_backend("real").latest_frame(cam)
+        if fr is None or not hasattr(fr[0], "shape"):
+            continue
+        path = ROOT / "logs" / f"arm_{pose}_{stamp}_{cam}.jpg"
+        path.parent.mkdir(exist_ok=True)
+        cv2.imwrite(str(path), fr[0])  # the LeKiwi client decodes the host's JPEGs with OpenCV (BGR)
+        saved.append(path.name)
+    return saved
 
 
 def joints(rt: Runtime) -> str:
@@ -74,8 +109,14 @@ async def main(a: argparse.Namespace) -> int:
     real = {"motion": {"enabled": True, "arm_enabled": True}}
     if a.ip or a.dry_run:
         real["remote_ip"] = a.ip or "192.0.2.10"
-    rt = Runtime(load_config(a.config, overrides={"environment": "dummy", "controller": "human", "real": real},
-                             use_local=not a.dry_run), real_client_factory=factory)
+    over: dict = {"environment": "dummy", "controller": "human", "real": real}
+    carry = None
+    poses = load_config(a.config, use_local=not a.dry_run).script.poses
+    if a.carry:
+        carry = parse_carry(a.carry, poses["carry"])
+        poses = {**poses, "carry": carry}  # the whole table: a partial `poses` would drop the others
+        over["script"] = {"poses": poses}
+    rt = Runtime(load_config(a.config, overrides=over, use_local=not a.dry_run), real_client_factory=factory)
     interactive = not (a.dry_run and a.yes)
     try:
         await rt.select_environment("real")
@@ -98,8 +139,16 @@ async def main(a: argparse.Namespace) -> int:
                 await asyncio.to_thread(input, f"next: arm_pose {pose} ({why})  [Enter to run, Ctrl-C to abort] ")
             st = await run_pose(rt, pose, interactive)
             print(f"  {pose}: {st}   arm: {joints(rt)}")
+            if not a.dry_run:
+                await asyncio.sleep(0.5)  # a frame taken after the arm stopped
+                print(f"    photos: {', '.join(save_photos(rt, pose)) or 'none (no camera frames)'}")
             if st != "SUCCEEDED":
                 return 1
+        if carry is not None:
+            print("\nto keep this carry pose, add to configs/local.yaml (top level; list every pose):")
+            print("script:\n  poses:")
+            for name, p in poses.items():
+                print(f"    {name}: {{" + ", ".join(f'"{k}": {v:g}' for k, v in p.items()) + "}")
         return 0
     except (KeyboardInterrupt, asyncio.CancelledError):
         print("\nstopping")
@@ -115,6 +164,7 @@ if __name__ == "__main__":
     ap.add_argument("--i-am-supervising", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="fake robot from tests/ (no network, no motion)")
     ap.add_argument("--yes", action="store_true", help="dry-run only: no prompts")
+    ap.add_argument("--carry", help="carry pose joints to try, e.g. elbow_flex=70,wrist_flex=20 (this run only)")
     ap.add_argument("--config", default=str(ROOT / "configs" / "default.yaml"))
     try:
         sys.exit(asyncio.run(main(ap.parse_args())))

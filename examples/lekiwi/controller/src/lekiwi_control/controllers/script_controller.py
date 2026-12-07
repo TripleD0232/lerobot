@@ -250,6 +250,7 @@ class ScriptController:
                 await self._script_item(o)
         if self._away_from_centre():
             await self._ret("script done: back to the centre")
+        await self._arm("home", "pose", "script done: arm back to home, as at the start")
         self._end("completed", f"script done: {self.stats['sorted']}/{len(items)} sorted "
                   f"({self.cfg.script_variant} variant)", "script_done")
 
