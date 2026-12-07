@@ -105,10 +105,9 @@ class ScriptController:
         if comp:
             verifier = self.s.verifier
             verification = "automatic (sim ground truth)"
-            if verifier is None and self.cfg.script_dry:
-                verifier, verification = _skill_report, "skill report (dry run, no ground truth)"
-            elif verifier is None:
-                verification = "human Pass/Fail per step (no ground truth here)"
+            if verifier is None:  # real robot: no ground truth, nobody to ask during a contest run
+                verifier = _skill_report
+                verification = "skill report (each skill's own checks, e.g. gripper; no ground truth)"
         self.stats = {"node": "START", "item": None, "sorted": 0, "skips": 0, "given_up": 0, "retries": 0,
                       "pick_attempts": 0, "place_attempts": 0, "competition": comp, "verification": verification,
                       "variant": self.cfg.script_variant, "dry_run": self.cfg.script_dry,
@@ -405,6 +404,7 @@ class ScriptController:
 
 
 async def _skill_report(item: Any, outputs: dict[str, Any]) -> Verification:
-    """Dry run without ground truth (real robot, dummy): a step passes when the skill finished without error."""
+    """Competition mode without ground truth (real robot, dummy): a step passes when the skill finished
+    without error (its own checks passed, e.g. pick: gripper closed on something; place: gripper opened)."""
     return Verification(method="skill_report", status="passed", verified_at=utcnow(),
-                        notes="dry run, no ground truth: skill finished without error")
+                        notes="no ground truth: skill finished without error (its own checks passed)")

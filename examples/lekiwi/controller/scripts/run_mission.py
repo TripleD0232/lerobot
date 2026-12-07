@@ -45,6 +45,7 @@ def parse() -> argparse.Namespace:
     ap.add_argument("--video", help="write an mp4 (paraflex: overview camera, real: front camera)")
     ap.add_argument("--camera", help="camera for --video (default overview in paraflex, front on the real robot)")
     ap.add_argument("--arm", action="store_true", help="real robot: arm motion (asks for confirmation)")
+    ap.add_argument("--time-limit", type=float, help="seconds; overrides the mission's time limit (e.g. to time a full run)")
     ap.add_argument("--yes", action="store_true", help="real robot: skip the typed confirmation (you are at the robot)")
     return ap.parse_args()
 
@@ -129,6 +130,8 @@ async def main(a: argparse.Namespace) -> int:
             cam = a.camera or ("overview" if a.env == "paraflex" else "front")
             video = Video(a.video, rt.observed_backend(a.env), cam)
             video.start()
+        if a.time_limit:
+            rt.script_controller.missions[a.mission].settings["time_limit_s"] = a.time_limit
         rt.start_mission(a.mission, competition=not a.step)
         print(f"mission {a.mission} started ({'step-by-step' if a.step else 'competition mode'}); Ctrl+C stops")
         seen: dict[str, str] = {}

@@ -240,7 +240,8 @@ class ScriptConfig(BaseModel):
     mock_vla: MockVlaConfig = Field(default_factory=MockVlaConfig)
     smolvla: SmolVlaConfig = Field(default_factory=SmolVlaConfig)
     poses: dict[str, dict[str, float]] = Field(default_factory=lambda: {k: dict(v) for k, v in ARM_POSES.items()})
-    pose_tol_deg: float = Field(4.0, gt=0)         # arm_pose: reached when every joint is within this
+    pose_tol_deg: float = Field(6.0, gt=0)         # arm_pose: reached when every joint is within this (a held
+                                                   # marker sags carry 4.1 deg on the real robot, 2026-12-07)
     pose_timeout_s: float = Field(10.0, gt=0)
     pose_ramp_s: float = Field(1.5, gt=0)          # arm_pose: interpolate to the target over this long
     gripper_hold_offset: float = Field(0.0, ge=0)  # carry: hold this much tighter than observed
