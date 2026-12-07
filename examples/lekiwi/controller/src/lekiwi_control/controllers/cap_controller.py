@@ -27,14 +27,14 @@ from typing import Any
 
 from ..cap.llm import LlmClient, LlmError, parse_reply
 from ..cap.memory import CapMemory
-from ..cap.prompts import CapPrompts, task_fill, vla_sentences
+from ..cap.prompts import CapPrompts, format_observation, task_fill, vla_sentences
 from ..cap.sandbox import ProgramAborted, Sandbox
 from ..cap.tools import LekiwiTools, ToolError
 from ..cap.world import DummyCapWorld, oracle_detect
 from ..core.config import TaskConfig
 from ..core.errors import Conflict, InvalidInput
 from ..core.schemas import MissionState
-from ..perception.camera_model import CameraModel
+from ..cap.geometry import CameraGeometry
 from .script_controller import ScriptController, _MissionOver, _skill_report
 
 
@@ -49,7 +49,10 @@ class CapController(ScriptController):
         self.world_factory: Callable[[str], Any] | None = None   # environment -> ground-truth world or None
         self.frame_source: Callable[[str], Any] | None = None    # camera -> RGB frame or None
         self.jpeg: Any = None                                    # encoder(frame, quality, max_width) -> bytes
-        self.camera = CameraModel()
+        self.camera: CameraGeometry | None = None
+        self._sightings: list[dict[str, Any]] = []   # detections in the odometry frame (inference_vla check)
+        self._path_m = 0.0                            # driven so far (odometry), for sighting freshness
+        self._turned_deg = 0.0
         self.world: Any = None
         self.memory: CapMemory | None = None
         self.sandbox: Sandbox | None = None
@@ -123,7 +126,10 @@ class CapController(ScriptController):
         env = self.s.environment
         self.world = DummyCapWorld(self.slots, self.circle.start_heading_deg) if env == "dummy" else (
             self.world_factory(env) if self.world_factory else None)
-        self.camera = CameraModel(hfov_deg=self.circle.hfov_deg)
+        # sim: the MuJoCo camera; dummy: cap.camera (the real camera's measured values)
+        geo = getattr(self.world, "camera_geometry", None)
+        self.camera = geo() if geo is not None else CameraGeometry.from_config(cap.camera)
+        self._sightings, self._path_m, self._turned_deg = [], 0.0, 0.0
         self._rng = random.Random(cap.oracle.seed)
         totals: dict[str, int] = {}
         for s in self.slots.items():
@@ -134,9 +140,15 @@ class CapController(ScriptController):
         self.sandbox = Sandbox(LekiwiTools(self).functions())
         prompts = CapPrompts(self.root / cap.prompts_dir if not Path(cap.prompts_dir).is_absolute()
                              else Path(cap.prompts_dir), cap.task)
-        fill = task_fill(self.slots, self.categories, cap, self.cfg.time_limit_s, self.circle.hfov_deg)
+        cam = self.camera
+        fill = task_fill(self.slots, self.categories, cap, self.cfg.time_limit_s,
+                         math.degrees(2 * math.atan(cam.width / 2 / cam.fx)))
+        near = cam.floor_point(cam.cx, cam.height - 1)
+        fill["blind_m"] = f"{float(math.hypot(*near)):.2f}" if near is not None else "?"
         system = prompts.system(fill)
         self._open_log(system)
+        # as the script controller: at rest the gripper fills much of the front image (paraflex_sim/nav_box.py)
+        await self._arm("carry", "close", "start: fold the arm so the front camera sees the table")
         history: list[dict[str, Any]] = []
         user = self._user(prompts.first_turn(await self._observation_text()), await self._images())
         for turn in range(1, cap.max_turns + 1):
@@ -159,9 +171,11 @@ class CapController(ScriptController):
                 await self._halt("CaP: language model error")
                 return
             self._check_running()
+            self.stats["cost_usd"] = getattr(self.llm, "total_cost", None)   # operator only; never in the prompt
             reply = parse_reply(reply_text)
             history += [_text_only(user), {"role": "assistant", "content": reply_text}]
-            entry: dict[str, Any] = {"turn": turn, "reply": reply_text, "decision": reply.decision}
+            entry: dict[str, Any] = {"turn": turn, "reply": reply_text, "decision": reply.decision,
+                                     "cost_usd": self.stats["cost_usd"]}
             self.transcript.append(entry)
             self.bus.decision({"ts": time.time(), "mission_id": self.mission.mission_id, "node": f"TURN {turn}",
                                "action_id": "cap_program", "rationale": reply.decision,
@@ -224,6 +238,7 @@ class CapController(ScriptController):
         if self.world is None:
             raise ToolError(f"no detector in environment {self.s.environment if self.s else '?'} yet")
         self._dets = oracle_detect(self.world.visible_objects(), self.camera, self.cap.oracle, self._rng)
+        self._remember(self._dets)
         public = [{k: v for k, v in d.items() if not k.startswith("_")} for d in self._dets]
         assert self.memory is not None
         self.memory.data["last_detections"] = public
@@ -235,20 +250,11 @@ class CapController(ScriptController):
         self.memory.data["pose"] = pose
         left = max(0.0, self.cfg.time_limit_s - (self._now() - self._t0))
         try:
-            dets = self._detect()
-            det_lines = "\n".join(f"  - {d['label']} ({d['category']}, {d['kind']}): bearing {d['bearing_deg']:+.1f} deg, "
-                                  f"distance {d['distance_m']:.2f} m" for d in dets) or "  (nothing detected)"
+            dets: list[dict[str, Any]] | str = self._detect()
         except ToolError as exc:
-            det_lines = f"  (no detections: {exc})"
-        p = self.memory.data["progress"]
-        prog = ", ".join(f"{c} {p['placed'].get(c, 0)}/{n}" for c, n in p["total"].items())
-        held = self.memory.data["holding"]
-        return (f"Time left: {left:.0f} s of {self.cfg.time_limit_s:.0f} s.\n"
-                f"Pose (odometry): x {pose['x']:+.2f} m, y {pose['y']:+.2f} m, heading {pose['heading_deg']:+.1f} deg.\n"
-                f"Holding: {'a ' + held['category'] + ' item' if held else 'nothing'}.\n"
-                f"Placed so far: {prog}.\n"
-                f"Front camera detections now:\n{det_lines}\n"
-                f"Your memory: {self.memory.agent_text()}")
+            dets = str(exc)
+        return format_observation(left, self.cfg.time_limit_s, pose, self.memory.data["holding"],
+                                  self.memory.data["progress"], dets, self.memory.agent_text())
 
     async def _images(self) -> list[dict[str, Any]]:
         if not self.cap.send_images or self.frame_source is None or self.jpeg is None:
@@ -334,6 +340,7 @@ class CapController(ScriptController):
         after = self._pose()
         h = math.radians(before["heading_deg"])
         moved = (after["x"] - before["x"]) * math.cos(h) + (after["y"] - before["y"]) * math.sin(h)
+        self._path_m += math.hypot(after["x"] - before["x"], after["y"] - before["y"])
         return {"ok": ok, "moved_m": round(moved, 3), "pose": after, "error": None if ok else _err(item)}
 
     async def _rotate(self, a: float) -> dict[str, Any]:
@@ -343,10 +350,12 @@ class CapController(ScriptController):
                     "error": f"refused: angle_deg must be within +-{cap.max_rotate_deg}"}
         if abs(a) < 1e-3:
             return {"ok": True, "pose": self._pose(), "error": None}
+        before = self._pose()["heading_deg"]
         item = await self._step(f"TURN {self.turn}: rotate", "turn", {"angle_deg": round(a, 2)}, f"rotate({a:.1f})")
         ok = item.status == "SUCCEEDED"
         if ok and isinstance(self.world, DummyCapWorld):
             self.world.turn(a)
+        self._turned_deg += abs((self._pose()["heading_deg"] - before + 180.0) % 360.0 - 180.0)
         return {"ok": ok, "pose": self._pose(), "error": None if ok else _err(item)}
 
     def _refuse(self, why: str) -> dict[str, Any]:
@@ -374,15 +383,19 @@ class CapController(ScriptController):
             self._detect()
         except ToolError as exc:
             return self._refuse(f"cannot check the target: {exc}")
-        cands = [d for d in self._dets if d["kind"] == kind and d["category"] == category and d["distance_m"] is not None]
-        if not cands:
-            return self._refuse(f"no {category} {kind} detected in front")
         g = self.cap.guard
+        # The target is usually below the image at the stopping distance (front camera blind under ~0.35 m):
+        # check the newest sightings, carried to the current pose by odometry. TODO (team 2026-12-07): add a
+        # wrist-camera confirmation (arm home, detect on the wrist image) before the VLA runs.
+        cands = self._tracked(kind, category)
+        if not cands:
+            return self._refuse(f"no recent sighting of a {category} {kind}: detect it from 0.4-0.6 m away "
+                                f"(at most {g.max_track_m} m driven and {g.max_track_deg:.0f} deg turned since)")
         best = min(cands, key=lambda d: abs(d["bearing_deg"]))
         if abs(best["bearing_deg"]) > g.bearing_tol_deg or abs(best["distance_m"] - want) > g.distance_tol_m:
-            return self._refuse(f"{best['label']} at bearing {best['bearing_deg']:+.1f} deg, {best['distance_m']:.3f} m; "
-                                f"need bearing within +-{g.bearing_tol_deg} deg and distance {want:.3f} "
-                                f"+-{g.distance_tol_m} m (move {best['distance_m'] - want:+.3f} m)")
+            return self._refuse(f"{best['label']} at bearing {best['bearing_deg']:+.1f} deg, {best['distance_m']:.3f} m "
+                                f"(last seen, tracked by odometry); need bearing within +-{g.bearing_tol_deg} deg and "
+                                f"distance {want:.3f} +-{g.distance_tol_m} m (move {best['distance_m'] - want:+.3f} m)")
         if action == "pick":
             item_id = best.get("_gt") or f"{category}-{self.stats['picks'] + 1}"
             await self._arm("home", "pose", f"before the pick: arm to the VLA start pose")
@@ -415,6 +428,38 @@ class CapController(ScriptController):
                 self.world.place(best.get("_gt") or "")
         self._rollout("place", item_id, category, r)
         return {"ok": ok, "refused": None, "holding": self._held is not None, "error": None if ok else _err(r)}
+
+    def _remember(self, dets: list[dict[str, Any]]) -> None:
+        """Store detections in the odometry frame; a new sighting replaces older ones of the same object."""
+        p = self._pose()
+        h = math.radians(p["heading_deg"])
+        for d in dets:
+            # a box cut off at the image bottom overestimates the distance: keep the older, whole sighting
+            if d.get("distance_m") is None or (d.get("warning") or "").startswith("box cut off"):
+                continue
+            b = h + math.radians(d["bearing_deg"])
+            wx, wy = p["x"] + d["distance_m"] * math.cos(b), p["y"] + d["distance_m"] * math.sin(b)
+            self._sightings = [s for s in self._sightings if not (
+                s["kind"] == d["kind"] and s["category"] == d["category"] and math.hypot(s["x"] - wx, s["y"] - wy) < 0.08)]
+            self._sightings.append({"kind": d["kind"], "category": d["category"], "label": d["label"],
+                                    "x": wx, "y": wy, "_gt": d.get("_gt"), "path_m": self._path_m,
+                                    "turned_deg": self._turned_deg})
+
+    def _tracked(self, kind: str, category: str) -> list[dict[str, Any]]:
+        """Recent sightings of kind/category, as bearing and distance from the current pose."""
+        g = self.cap.guard
+        p = self._pose()
+        h = math.radians(p["heading_deg"])
+        out = []
+        for s in self._sightings:
+            if s["kind"] != kind or s["category"] != category:
+                continue
+            if self._path_m - s["path_m"] > g.max_track_m or self._turned_deg - s["turned_deg"] > g.max_track_deg:
+                continue
+            dx, dy = s["x"] - p["x"], s["y"] - p["y"]
+            bearing = (math.degrees(math.atan2(dy, dx) - h) + 180.0) % 360.0 - 180.0
+            out.append({"label": s["label"], "bearing_deg": bearing, "distance_m": math.hypot(dx, dy), "_gt": s["_gt"]})
+        return out
 
     def _rollout(self, kind: str, item_id: str, category: str, item: Any) -> None:
         assert self.s is not None and self.mission is not None

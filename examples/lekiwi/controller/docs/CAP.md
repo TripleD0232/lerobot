@@ -20,7 +20,9 @@ The sim/dummy detector is an oracle (ground truth): a pass says nothing about a 
 | `src/lekiwi_control/cap/llm.py` | `ScriptedLlm` (offline), `OpenRouterLlm` (stdlib HTTP, OpenAI chat format), `parse_reply`. |
 | `src/lekiwi_control/cap/memory.py` | Structured memory: `progress`, `holding`, `pose`, `last_detections` (tools) + `agent`, `notes` (model). |
 | `src/lekiwi_control/cap/prompts.py` | Loads `configs/cap/prompts/` and fills placeholders from the seat table, categories and config. |
-| `src/lekiwi_control/cap/world.py` | Dummy 2D world; paraflex ground truth; `oracle_detect` through the camera model. |
+| `src/lekiwi_control/cap/world.py` | Dummy 2D world; paraflex ground truth; `oracle_detect`: truth -> image box -> the same projection a real detector's boxes go through. |
+| `src/lekiwi_control/cap/geometry.py` | Front camera: image box -> bearing + distance (floor projection of the box bottom + half depth; size check flags disagreement). Sim: from the MuJoCo model; real: `cap.camera`. |
+| `scripts/checks/` | Check scripts (free unless named paid). `capture_sim_frames.py`: paraflex frames + ground truth to `outputs/frames/`. |
 | `configs/cap/prompts/` | Every prompt as text (see its README). |
 | `configs/cap/fake_replies_example.yaml` | Scripted replies for offline runs and tests. |
 
@@ -32,11 +34,28 @@ The sim/dummy detector is an oracle (ground truth): a pass says nothing about a 
 | `rotate(angle_deg)` | `turn` skill: in place, relative | +-180 deg |
 | `get_pose()` | odometry pose | |
 | `detect_obs(camera="front")` | label, category, kind (item / container), bearing, distance, conf, box | front only for now; raises `ToolError` where there is no detector (real robot, until ours exists) |
-| `inference_vla(sentence)` | one VLA pick or place, arm to home before and folded after | sentence must be one of the 6 of `configs/categories.yaml`; pick needs an empty gripper, place needs the held category's container; a fresh detection of the target must be within `cap.guard` of bearing 0 and of the category's stopping distance (`configs/slots.yaml`). Otherwise refused, nothing moves. |
+| `inference_vla(sentence)` | one VLA pick or place, arm to home before and folded after | sentence must be one of the 6 of `configs/categories.yaml`; pick needs an empty gripper, place needs the held category's container; the last sighting of the target (from `detect_obs`, carried to the current pose by odometry, at most `cap.guard.max_track_m` driven / `max_track_deg` turned since) must be within `cap.guard` of bearing 0 and of the category's stopping distance (`configs/slots.yaml`). Otherwise refused, nothing moves. |
 | `read_memory()`, `write_memory(key, value)`, `add_note(text)` | memory | JSON values, size caps |
 
 Every robot action is a queued skill (`drive`, `turn`, `arm_pose`, `pick`, `place`, source
 `cap_controller`): logged, shown on the dashboard, stopped by Stop, gated by the real backend.
+
+### Blind zone (2026-12-07)
+
+The front camera (640x480, f 467 px, lens 0.13 m ahead of the centre and 0.068 m up, tilted
+9.4 deg UP; values from `../paraflex_sim/configs/scene.yaml`, fitted to the real base.mp4) sees the
+floor only from about 0.35 m ahead of the robot centre. At the stopping distance (0.25-0.28 m for
+items, 0.35 m for containers) the target is out of the image. So:
+
+- the `detect_obs` doc tells the model: centre the target from 0.4-0.6 m, then drive the rest blind;
+- `inference_vla` checks the remembered sighting, tracked by odometry (team choice);
+- a detection whose box is cut off at the image bottom (distance overestimated) is returned with a
+  `warning` but does not replace the remembered sighting;
+- `rotate()` turns to 1 deg (`circle.seat_yaw_tol_deg`), not the 3 deg scan tolerance, so small
+  centring turns happen at all.
+
+**TODO (team, 2026-12-07):** also confirm the target on the wrist camera (arm to home, detect on the
+wrist image) before the VLA runs.
 
 ## One turn
 
@@ -66,10 +85,11 @@ python scripts/run_mission.py --env paraflex --mission cap_sort --llm openrouter
 
 ## Open
 
-- **Detector for the real robot** (ours): plan is a cheap OpenRouter vision model returning boxes,
-  behind the same `detect_obs` result. Bearing from the box centre needs the front camera's
-  horizontal FOV; distance needs the camera's intrinsics, mounting height and tilt (all unmeasured;
-  `perception/camera_model.py` holds design values only).
+- **Detector for the real robot** (team choice 2026-12-07): a fast local open-vocabulary detector for
+  `detect_obs` (YOLO-World-L / OWLv2 / Grounding DINO, compared on `outputs/frames/` against ground
+  truth on the lab server), Gemini through OpenRouter only when the model asks (`detect_obs_vlm`,
+  `ask_vision`); a local VLM on the Jetson Thor later. Camera geometry: `cap.camera` (from the team's
+  fit, not yet checked on the robot: `scripts/checks/projection_real.py`, read-only, still to write).
 - **Which OpenRouter model** (cost per run vs. code quality); not chosen yet.
 - Guard tolerances (`cap.guard`: 6 deg, 0.05 m) are design values; check against the real
   VLA's tolerance to start pose.

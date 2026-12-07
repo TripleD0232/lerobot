@@ -36,6 +36,25 @@ class CapPrompts:
         return self.files["invalid_reply"].format(problem=problem, observation=observation).strip()
 
 
+def format_observation(time_left_s: float, time_limit_s: float, pose: dict[str, float], holding: Any,
+                       progress: dict[str, Any], detections: list[dict[str, Any]] | str, memory_text: str) -> str:
+    """The observation block of every user message. `detections`: detect_obs() results, or why there are none."""
+    if isinstance(detections, str):
+        det_lines = f"  (no detections: {detections})"
+    else:
+        det_lines = "\n".join(
+            f"  - {d['label']} ({d['category']}, {d['kind']}): bearing {d['bearing_deg']:+.1f} deg, "
+            + (f"distance {d['distance_m']:.2f} m" if d.get("distance_m") is not None else "distance unknown")
+            for d in detections) or "  (nothing detected)"
+    prog = ", ".join(f"{c} {progress['placed'].get(c, 0)}/{n}" for c, n in progress["total"].items())
+    return (f"Time left: {time_left_s:.0f} s of {time_limit_s:.0f} s.\n"
+            f"Pose (odometry): x {pose['x']:+.2f} m, y {pose['y']:+.2f} m, heading {pose['heading_deg']:+.1f} deg.\n"
+            f"Holding: {'a ' + holding['category'] + ' item' if holding else 'nothing'}.\n"
+            f"Placed so far: {prog}.\n"
+            f"Front camera detections now:\n{det_lines}\n"
+            f"Your memory: {memory_text}")
+
+
 def vla_sentences(categories: Any, counts: Any = None) -> dict[str, tuple[str, str]]:
     """{exact sentence: (pick | place, category)} from configs/categories.yaml; only the categories
     with items in `counts` when given (insertion order: pick, place per category)."""
@@ -77,6 +96,9 @@ def task_fill(slots: Any, categories: Any, cap: Any, time_limit_s: float, hfov_d
         "max_rotate_deg": cap.max_rotate_deg,
         "bearing_tol_deg": cap.guard.bearing_tol_deg,
         "distance_tol_m": cap.guard.distance_tol_m,
+        "max_track_m": cap.guard.max_track_m,
+        "max_track_deg": round(cap.guard.max_track_deg),
+        "blind_m": "0.35",   # replaced by the controller from the camera geometry
         "hfov_deg": round(hfov_deg),
         "max_calls_per_turn": cap.max_calls_per_turn,
         "turn_timeout_s": cap.turn_timeout_s,

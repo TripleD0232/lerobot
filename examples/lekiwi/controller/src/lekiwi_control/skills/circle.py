@@ -48,7 +48,8 @@ class MotionSkill:
             elif self.kind == "turn":
                 a = float(parameters["angle_deg"])
                 p0 = port.latest()
-                p = await turn_to(port, p0.odom.yaw + math.radians(a), cfg)
+                # an explicit turn is a correction (e.g. centring a target): the tight tolerance, not the 3 deg scan one
+                p = await turn_to(port, p0.odom.yaw + math.radians(a), cfg, cfg.seat_yaw_tol_deg)
                 out = {"angle_deg": a, "pose": _pose(p)}
             else:
                 face = parameters.get("face_heading_deg")

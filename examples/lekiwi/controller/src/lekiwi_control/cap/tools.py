@@ -95,6 +95,12 @@ class LekiwiTools:
             The camera sees about {hfov_deg} degrees wide. Small items (screws) are only detected from
             close by, and objects outside the view are not returned: an empty list does NOT mean the
             object is gone. Rotate (e.g. 30-40 degree steps) and detect again to search.
+            BLIND ZONE: the camera cannot see the floor closer than about {blind_m} m from the robot
+            centre, so at the stopping distance the target is NOT in the image. Approach recipe:
+            detect the target from 0.4-0.6 m away, rotate to centre it (bearing near 0), detect
+            again, then move_forward(distance_m - stopping distance) blind and call inference_vla
+            right away. inference_vla remembers that last sighting and follows it with odometry.
+            "warning" (str | None) in a result marks a doubtful distance (box cut off, size disagrees).
             Raises ToolError if no detector is available.
         """
         return self._host.call("detect_obs", camera=camera)
@@ -110,9 +116,11 @@ class LekiwiTools:
         Before it runs, this call checks, and refuses (nothing moves) if any check fails:
             - pick: the gripper is empty; place: an item is held, and the sentence's container is
               the held item's category.
-            - A fresh front detection of the target (the item of that category for a pick, the
-              container for a place) is within {bearing_tol_deg} degrees of bearing 0 and within
-              {distance_tol_m} m of the stopping distance: {standoffs}.
+            - The last detect_obs() sighting of the target (the item of that category for a pick,
+              the container for a place), carried to the current pose by odometry, is within
+              {bearing_tol_deg} degrees of bearing 0 and within {distance_tol_m} m of the stopping
+              distance: {standoffs}. The sighting must be recent: at most {max_track_m} m driven and
+              {max_track_deg} degrees turned since (otherwise back up and detect again).
             The arm is moved to its start pose for you before the policy runs, and folded after.
 
         Returns:

@@ -162,7 +162,7 @@ print(inference_vla("Pick up the tool")["refused"])
     assert m["details"]["end_reason"] == "model_finish" and m["details"]["refusals"] == 4
     out = capc.app.state.runtime.cap_controller.transcript[0]["stdout"].splitlines()
     assert "is not one of the sentences" in out[0]
-    assert out[1].startswith("no screws item detected") or "need bearing" in out[1]
+    assert out[1].startswith("no recent sighting of a screws item") or "need bearing" in out[1]
     assert out[2] == "not holding anything"
     assert "is not one of the sentences" in out[3]   # no tools on this seat table
     assert not [i for i in capc.get("/api/queue").json()["items"] if i["action_id"] in ("pick", "place")]

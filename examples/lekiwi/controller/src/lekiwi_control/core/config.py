@@ -259,6 +259,10 @@ class CapGuardConfig(BaseModel):
 
     bearing_tol_deg: float = Field(6.0, gt=0)
     distance_tol_m: float = Field(0.05, gt=0)
+    # The target is usually out of view at the stopping distance (front camera blind below ~0.35 m): the check
+    # uses the last sighting, carried along by odometry, if at most this much driving / turning happened since.
+    max_track_m: float = Field(0.6, gt=0)
+    max_track_deg: float = Field(90.0, gt=0)
 
 
 class CapOracleConfig(BaseModel):
@@ -273,6 +277,27 @@ class CapOracleConfig(BaseModel):
     size_by_category: dict[str, tuple[float, float]] = Field(default_factory=lambda: {
         "screws": (0.006, 0.012), "markers": (0.008, 0.014), "tools": (0.015, 0.025)})  # (radius, height) m
     container_size: tuple[float, float] = (0.08, 0.08)
+    min_box_px: float = Field(4.0, ge=0)          # smaller boxes are not detected
+    box_noise_px: float = Field(0.0, ge=0)        # Gaussian noise on every box edge (pixels)
+
+
+class CapCameraConfig(BaseModel):
+    """The REAL front camera for detect_obs() distances (cap/geometry.py). UNKNOWN until measured by the
+    team: put the values in configs/local.yaml. Robot frame: x forward, y left, z up from the floor,
+    origin = robot centre. Focal length: fx_px (calibration) or hfov_deg."""
+
+    width: int | None = None          # pixels of the frames the detector gets
+    height: int | None = None
+    hfov_deg: float | None = None
+    fx_px: float | None = None
+    fy_px: float | None = None
+    cx_px: float | None = None
+    cy_px: float | None = None
+    mount_x_m: float | None = None    # lens ahead of the robot centre
+    mount_y_m: float = 0.0            # lens left of the centre line
+    mount_z_m: float | None = None    # lens above the floor
+    pitch_down_deg: float | None = None
+    yaw_deg: float = 0.0
 
 
 class CapConfig(BaseModel):
@@ -293,6 +318,7 @@ class CapConfig(BaseModel):
     image_max_width: int = Field(512, ge=64)
     guard: CapGuardConfig = Field(default_factory=CapGuardConfig)
     oracle: CapOracleConfig = Field(default_factory=CapOracleConfig)
+    camera: CapCameraConfig = Field(default_factory=CapCameraConfig)
     log_dir: Path | None = Path("logs/cap")  # one JSONL per run: prompts (text), replies, code, output
 
 

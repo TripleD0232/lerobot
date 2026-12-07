@@ -25,22 +25,24 @@ replies:
             rotate(30)
         return None
 
-    def approach(kind, category, standoff):
+    def approach(kind, category, standoff, view=0.45):
+        # centre the target from about `view` m (the camera is blind closer in), then drive the last leg blind
         d = search(kind, category)
-        for _ in range(5):
+        if d is None:
+            move_forward(-0.25)            # maybe too close to see it: back up and look again
+            d = search(kind, category)
+        for _ in range(6):
             if d is None:
                 return None
             if abs(d["bearing_deg"]) > 2:
                 rotate(d["bearing_deg"])
-                d = nearest(kind, category)
-                if d is None:
-                    return None
-            step = d["distance_m"] - standoff
-            if abs(step) <= 0.02 and abs(d["bearing_deg"]) <= 3:
+            elif d["distance_m"] - view > 0.03:
+                move_forward(min(0.8, d["distance_m"] - view))
+            else:
+                move_forward(d["distance_m"] - standoff)
                 return d
-            move_forward(max(-0.25, min(0.8, step)))
             d = nearest(kind, category)
-        return d
+        return None
 
     def face(heading):
         a = (heading - get_pose()["heading_deg"] + 180) % 360 - 180

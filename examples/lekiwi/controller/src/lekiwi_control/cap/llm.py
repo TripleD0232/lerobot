@@ -65,7 +65,12 @@ class OpenRouterLlm:
         self.name = f"openrouter:{model}"
         self.model, self._key, self.base_url = model, api_key, base_url.rstrip("/")
         self.temperature, self.max_tokens, self.timeout_s = temperature, max_tokens, timeout_s
-        self.usage: list[dict[str, Any]] = []   # token counts per call, as reported by the API
+        self.usage: list[dict[str, Any]] = []   # token counts and cost per call, as reported by the API
+
+    @property
+    def total_cost(self) -> float:
+        """US$ spent by this client so far (OpenRouter's `usage.cost`; logs / dashboard only, never the prompt)."""
+        return round(sum(float(u.get("cost") or 0.0) for u in self.usage), 6)
 
     def complete(self, messages: list[dict[str, Any]]) -> str:
         body = json.dumps({"model": self.model, "messages": messages, "temperature": self.temperature,

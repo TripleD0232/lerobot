@@ -5,7 +5,7 @@
   robot stands at it. Mock skills run the timing; this class keeps the state. Tests only.
 - `ParaflexCapWorld` (environment paraflex): ground truth from the MuJoCo scene.
 - `oracle_detect`: the ground-truth "detector" for both. Objects are projected through the front
-  camera model (perception/camera_model.py: field of view, minimum box size), so it misses what a
+  camera geometry (cap/geometry.py: the sim camera, or cap.camera in dummy), so it misses what a
   real detector would also miss: objects outside the view, and small or far ones. Neither is
   evidence that a real detector works.
 """
@@ -17,7 +17,9 @@ import random
 from dataclasses import dataclass
 from typing import Any
 
-from ..perception.camera_model import CameraModel
+import numpy as np
+
+from .geometry import CameraGeometry, estimate
 
 
 @dataclass
@@ -92,6 +94,9 @@ class ParaflexCapWorld:
         self.in_container_m = in_container_m
         self.oid = dict(backend.cfg.objects)  # seat -> object id
 
+    def camera_geometry(self) -> CameraGeometry:
+        return CameraGeometry.from_mujoco(self.b.sim.model)
+
     def visible_objects(self) -> list[WorldObject]:
         rx, ry, fwd = self.b.robot_pose()
         c, s = math.cos(fwd), math.sin(fwd)
@@ -116,8 +121,11 @@ class ParaflexCapWorld:
         return out
 
 
-def oracle_detect(objects: list[WorldObject], camera: CameraModel, cfg: Any, rng: random.Random) -> list[dict[str, Any]]:
-    """Robot-frame objects -> detect_obs() results (see cap/tools.py). `cfg`: core.config.CapOracleConfig."""
+def oracle_detect(objects: list[WorldObject], camera: CameraGeometry, cfg: Any, rng: random.Random) -> list[dict[str, Any]]:
+    """Robot-frame objects -> detect_obs() results (see cap/tools.py). `cfg`: core.config.CapOracleConfig.
+    Ground truth is projected to an image box through the camera geometry, then turned back into bearing and
+    distance by the same projection a real detector's boxes go through (cap/geometry.py): blind zone, box cut
+    at the image edge and projection error included. `_true` = (bearing, distance) ground truth (checks only)."""
     dets = []
     for o in objects:
         dist = math.hypot(o.x, o.y)
@@ -125,13 +133,34 @@ def oracle_detect(objects: list[WorldObject], camera: CameraModel, cfg: Any, rng
             continue
         radius, height = (cfg.container_size if o.kind == "container"
                           else cfg.size_by_category.get(o.category, (0.01, 0.02)))
-        box = camera.box_of((o.x, o.y), radius, height)
+        box = _project_box(camera, o.x, o.y, radius, height, cfg.min_box_px)
         if box is None:
             continue
-        bearing = math.degrees(math.atan2(o.y, o.x)) + (rng.gauss(0, cfg.bearing_noise_deg) if cfg.bearing_noise_deg else 0.0)
-        d = dist + (rng.gauss(0, cfg.distance_noise_m) if cfg.distance_noise_m else 0.0)
+        if cfg.box_noise_px:
+            box = tuple(min(1.0, max(0.0, b + rng.gauss(0, cfg.box_noise_px) / (camera.width if i % 2 == 0 else camera.height)))
+                        for i, b in enumerate(box))
+        est = estimate(box, camera, (2 * radius, 2 * radius))   # the real pipeline: box -> projection + size check
         dets.append({"label": o.label, "category": o.category, "kind": o.kind,
-                     "bearing_deg": round(bearing, 1), "distance_m": round(d, 3), "conf": 1.0,
-                     "box": [round(v, 3) for v in box], "_gt": o.id})
-    dets.sort(key=lambda d: d["distance_m"])
+                     "bearing_deg": est.bearing_deg, "distance_m": est.distance_m, "conf": 1.0,
+                     "box": [round(v, 3) for v in box], "warning": est.flag, "_gt": o.id,
+                     "_true": (round(math.degrees(math.atan2(o.y, o.x)), 1), round(dist, 3))})
+    dets.sort(key=lambda d: d["distance_m"] if d["distance_m"] is not None else 99.0)
     return dets
+
+
+def _project_box(geom: CameraGeometry, x: float, y: float, radius: float, height: float,
+                 min_box_px: float) -> tuple[float, float, float, float] | None:
+    """Normalised image box of an upright object (square footprint 2*radius, `height`) at robot-frame (x, y);
+    None if behind the camera, mostly outside the image, or smaller than `min_box_px`."""
+    pts = np.array([[x + sx * radius, y + sy * radius, z] for sx in (-1, 1) for sy in (-1, 1) for z in (0.0, height)])
+    uv = geom.project(pts)
+    if uv is None:
+        return None
+    u0, v0 = uv.min(0)
+    u1, v1 = uv.max(0)
+    cu0, cv0, cu1, cv1 = max(0.0, u0), max(0.0, v0), min(geom.width, u1), min(geom.height, v1)
+    if cu1 <= cu0 or cv1 <= cv0 or (cu1 - cu0) * (cv1 - cv0) < 0.4 * (u1 - u0) * (v1 - v0):
+        return None
+    if cu1 - cu0 < min_box_px or cv1 - cv0 < min_box_px:
+        return None
+    return cu0 / geom.width, cv0 / geom.height, cu1 / geom.width, cv1 / geom.height
