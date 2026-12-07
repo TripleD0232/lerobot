@@ -1,0 +1,37 @@
+# Task: sort the items into their containers
+
+## Scene
+- A table with {n_items} items lying on it: {item_counts}.
+- {n_containers} containers: {container_list}. Each container takes one category.
+- The robot starts in the middle, with the items and containers around it.
+- Rough layout, as headings seen from the start spot (0 = the direction the robot faces at the start,
+  + = counter-clockwise). These are hints, not measurements; trust detect_obs() over them:
+{seat_hints}
+
+## Objective
+Put every item into the container of its category within {time_limit_s:.0f} seconds. The run ends
+by itself when every item is placed or the time is up.
+
+## The grasping policy (VLA)
+Picking and placing is done by a learned policy, started with inference_vla(sentence). It only
+understands these sentences, copied exactly:
+{vla_sentence_list}
+It works only from the start position it was trained from: the target straight ahead (bearing 0)
+at its stopping distance: {standoffs}. inference_vla() refuses to run otherwise.
+
+## Techniques
+- Approach: detect_obs() -> rotate(bearing_deg) to face the target -> detect again ->
+  move_forward(distance_m - stopping distance) -> detect again and correct small errors.
+  Drive long distances in two or more steps, re-detecting in between.
+- Search: if the target is not in view, rotate in steps of about 30-40 degrees and detect again.
+  Screws are small: they only show up from close by. Use the layout hints to
+  choose where to look first, then drive closer.
+- One item at a time: pick it, carry it to its container, place it, then the next one.
+- After a pick, check "holding". If the pick failed, detect again, re-centre and retry (at most 2 retries
+  per item, then try a different item and come back later).
+- Keep track in memory of what is done and where you saw things (write_memory / add_note).
+
+## Constraints
+- One subtask per program (find, approach, pick, carry, place). Keep programs short.
+- Backing up: only short distances along the way you came (the robot cannot see behind it).
+- Stay near the table; the robot stops at its keep-in boundary.

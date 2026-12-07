@@ -1,0 +1,488 @@
+"""Code-as-policy controller (docs/CAP.md): a language model writes one short Python program per
+turn, calling the tools of cap/tools.py; the program runs, and what it printed, its errors, a
+summary of its tool calls and a fresh observation (detections, memory, time left, camera images)
+are the next turn's input. Reply format: CONTINUE + code, or FINISH (as CaP-X's multi-turn loop).
+
+Every robot action a tool takes is one executor skill (`drive`, `turn`, `arm_pose`, `pick`,
+`place`), exactly as the script controller's steps: logged, stoppable, gated by the backend.
+The program runs in a worker thread; each tool call hands one coroutine to the event loop and
+blocks until it is done. Stop / time limit abort the program at its next line or tool call.
+
+The run ends (code-enforced) when every item is placed, at the time limit, at `cap.max_turns`,
+or when the model replies FINISH.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import math
+import random
+import time
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from ..cap.llm import LlmClient, LlmError, parse_reply
+from ..cap.memory import CapMemory
+from ..cap.prompts import CapPrompts, task_fill, vla_sentences
+from ..cap.sandbox import ProgramAborted, Sandbox
+from ..cap.tools import LekiwiTools, ToolError
+from ..cap.world import DummyCapWorld, oracle_detect
+from ..core.config import TaskConfig
+from ..core.errors import Conflict, InvalidInput
+from ..core.schemas import MissionState
+from ..perception.camera_model import CameraModel
+from .script_controller import ScriptController, _MissionOver, _skill_report
+
+
+class CapController(ScriptController):
+    SOURCE = "cap_controller"
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.cap: Any = None                    # core.config.CapConfig (set by the runtime)
+        self.root: Path = Path(".")
+        self.llm_factory: Callable[[], LlmClient] | None = None
+        self.world_factory: Callable[[str], Any] | None = None   # environment -> ground-truth world or None
+        self.frame_source: Callable[[str], Any] | None = None    # camera -> RGB frame or None
+        self.jpeg: Any = None                                    # encoder(frame, quality, max_width) -> bytes
+        self.camera = CameraModel()
+        self.world: Any = None
+        self.memory: CapMemory | None = None
+        self.sandbox: Sandbox | None = None
+        self.llm: LlmClient | None = None
+        self.turn = 0
+        self.transcript: list[dict[str, Any]] = []   # per turn: reply, code, stdout, stderr, calls (tests, log)
+        self._loop_ref: asyncio.AbstractEventLoop | None = None
+        self._calls: list[dict[str, Any]] = []
+        self._held: tuple[str, str] | None = None    # (item id, category)
+        self._sentences: dict[str, tuple[str, str]] = {}
+        self._dets: list[dict[str, Any]] = []
+        self._rng = random.Random(0)
+        self._log_path: Path | None = None
+
+    # ------------------------------------------------------------------ control
+    def start(self, mission_id: str, competition: bool | None = None) -> MissionState:
+        spec = self.missions.get(mission_id)
+        if spec is None:
+            raise InvalidInput(f"unknown mission {mission_id!r}")
+        if self.active:
+            raise Conflict("a mission is already running")
+        if self.cap is None or self.llm_factory is None:
+            raise Conflict("CaP controller not configured")
+        try:
+            self.cfg = TaskConfig.model_validate({**self.settings.model_dump(), **spec.settings})
+        except ValueError as exc:
+            raise InvalidInput(f"mission {mission_id}: bad settings: {exc}") from exc
+        if self.slots is None or not self.slots.items():
+            raise Conflict("no seat table with item seats (paths.slots)")
+        try:
+            self.llm = self.llm_factory()
+        except (LlmError, OSError, ValueError) as exc:
+            raise Conflict(f"CaP: no language model: {exc}") from exc
+        self.s = self._session_factory()
+        comp = self.cfg.competition_mode if competition is None else competition
+        verifier, verification = None, "human Pass/Fail per step"
+        if comp:
+            verifier, verification = self.s.verifier, "automatic (sim ground truth)"
+            if verifier is None:
+                verifier, verification = _skill_report, "skill report (no ground truth)"
+        self.run_id = f"{mission_id}-{uuid.uuid4().hex[:6]}"
+        self.stats = {"node": "START", "turn": 0, "sorted": 0, "picks": 0, "places": 0, "refusals": 0,
+                      "tool_calls": 0, "program_errors": 0, "llm": self.llm.name, "competition": comp,
+                      "verification": verification, "time_limit_s": self.cfg.time_limit_s, "elapsed_s": 0.0,
+                      "end_reason": None, "run_id": self.run_id}
+        self.mission = MissionState(mission_id=mission_id)
+        self.mission.details = self.stats
+        self.executor.auto_verifier = verifier
+        self._t0 = self.s.clock()
+        self.bus.log("info", "controller", f"CaP mission {mission_id} started ({self.llm.name}; {verification}; "
+                     f"time limit {self.cfg.time_limit_s:.0f} s)")
+        self._task = asyncio.get_running_loop().create_task(self._loop())
+        self.bus.changed()
+        return self.mission
+
+    def stop(self, reason: str = "stopped") -> None:
+        if self.sandbox is not None:
+            self.sandbox.abort(f"mission stopped: {reason}")
+        super().stop(reason)
+
+    def _end(self, state: str, message: str, reason: str) -> None:
+        if self.sandbox is not None:
+            self.sandbox.abort(f"mission over: {reason}")
+        super()._end(state, message, reason)
+
+    # --------------------------------------------------------------------- loop
+    async def _route(self) -> None:
+        assert self.s is not None and self.llm is not None
+        cap = self.cap
+        self._loop_ref = asyncio.get_running_loop()
+        env = self.s.environment
+        self.world = DummyCapWorld(self.slots, self.circle.start_heading_deg) if env == "dummy" else (
+            self.world_factory(env) if self.world_factory else None)
+        self.camera = CameraModel(hfov_deg=self.circle.hfov_deg)
+        self._rng = random.Random(cap.oracle.seed)
+        totals: dict[str, int] = {}
+        for s in self.slots.items():
+            totals[s.category] = totals.get(s.category, 0) + 1
+        self.memory = CapMemory(totals)
+        self._sentences = vla_sentences(self.categories, totals)
+        self._held, self._dets, self.turn, self.transcript = None, [], 0, []
+        self.sandbox = Sandbox(LekiwiTools(self).functions())
+        prompts = CapPrompts(self.root / cap.prompts_dir if not Path(cap.prompts_dir).is_absolute()
+                             else Path(cap.prompts_dir), cap.task)
+        fill = task_fill(self.slots, self.categories, cap, self.cfg.time_limit_s, self.circle.hfov_deg)
+        system = prompts.system(fill)
+        self._open_log(system)
+        history: list[dict[str, Any]] = []
+        user = self._user(prompts.first_turn(await self._observation_text()), await self._images())
+        for turn in range(1, cap.max_turns + 1):
+            if self.memory.all_placed():
+                break
+            if self._time_up():
+                await self._time_limit()
+            self.turn = turn
+            self.stats["turn"] = turn
+            self.stats["node"] = f"TURN {turn}: model"
+            self.bus.changed()
+            keep = history[-2 * cap.history_turns:]
+            messages = [{"role": "system", "content": system}, *keep, user]
+            try:
+                reply_text = await asyncio.to_thread(self.llm.complete, messages)
+            except LlmError as exc:
+                self._end("failed", f"language model error: {exc}", "llm_error")
+                await self._halt("CaP: language model error")
+                return
+            self._check_running()
+            reply = parse_reply(reply_text)
+            history += [_text_only(user), {"role": "assistant", "content": reply_text}]
+            entry: dict[str, Any] = {"turn": turn, "reply": reply_text, "decision": reply.decision}
+            self.transcript.append(entry)
+            self.bus.decision({"ts": time.time(), "mission_id": self.mission.mission_id, "node": f"TURN {turn}",
+                               "action_id": "cap_program", "rationale": reply.decision,
+                               "parameters": {"code": reply.code}})
+            if reply.decision == "finish":
+                self._write_log({"kind": "turn", **entry})
+                self._finish_run("the model replied FINISH", "model_finish")
+                return
+            if reply.decision == "invalid":
+                self._write_log({"kind": "turn", **entry, "problem": reply.problem})
+                user = self._user(prompts.invalid_reply(reply.problem or "invalid reply",
+                                                        await self._observation_text()), await self._images())
+                continue
+            self.stats["node"] = f"TURN {turn}: program"
+            self.bus.changed()
+            self._calls = []
+            assert reply.code is not None
+            stdout, stderr = await asyncio.to_thread(self.sandbox.run, reply.code, f"<turn {turn}>",
+                                                     cap.turn_timeout_s)
+            self._check_running()
+            if stderr:
+                self.stats["program_errors"] += 1
+            entry.update(code=reply.code, stdout=stdout, stderr=stderr, calls=list(self._calls))
+            self._write_log({"kind": "turn", **entry})
+            self.bus.log("info" if not stderr else "warn", "controller",
+                         f"CaP turn {turn}: {len(self._calls)} tool calls" + (f"; error: {stderr.strip().splitlines()[-1]}"
+                                                                             if stderr else ""))
+            if self.memory.all_placed():
+                break
+            user = self._user(prompts.turn(turn=turn, stdout=_clip(stdout, 3000) or "(nothing printed)",
+                                           stderr=_clip(stderr, 2000) or "(none)", n_calls=len(self._calls),
+                                           tool_log=_tool_log(self._calls),
+                                           observation=await self._observation_text()), await self._images())
+        else:
+            self._finish_run(f"turn limit ({cap.max_turns}) reached", "max_turns")
+            return
+        self._finish_run("every item placed", "all_sorted")
+
+    def _check_running(self) -> None:
+        if self.mission is None or self.mission.state != "running":
+            raise _MissionOver
+
+    def _finish_run(self, why: str, reason: str) -> None:
+        p = self.memory.data["progress"] if self.memory else {}
+        placed = sum(p.get("placed", {}).values()) if p else 0
+        total = sum(p.get("total", {}).values()) if p else 0
+        self._end("completed", f"{why}: {placed}/{total} placed in {self.turn} turns", reason)
+
+    # ------------------------------------------------------------ observation
+    def _pose(self) -> dict[str, float]:
+        if isinstance(self.world, DummyCapWorld):
+            x, y, yaw = self.world.pose()
+        else:
+            assert self.s is not None
+            o = self.s.view.latest().odom
+            x, y, yaw = o.x, o.y, o.yaw
+        return {"x": round(x, 3), "y": round(y, 3), "heading_deg": round(math.degrees(yaw), 1)}
+
+    def _detect(self) -> list[dict[str, Any]]:
+        if self.world is None:
+            raise ToolError(f"no detector in environment {self.s.environment if self.s else '?'} yet")
+        self._dets = oracle_detect(self.world.visible_objects(), self.camera, self.cap.oracle, self._rng)
+        public = [{k: v for k, v in d.items() if not k.startswith("_")} for d in self._dets]
+        assert self.memory is not None
+        self.memory.data["last_detections"] = public
+        return public
+
+    async def _observation_text(self) -> str:
+        assert self.memory is not None
+        pose = self._pose()
+        self.memory.data["pose"] = pose
+        left = max(0.0, self.cfg.time_limit_s - (self._now() - self._t0))
+        try:
+            dets = self._detect()
+            det_lines = "\n".join(f"  - {d['label']} ({d['category']}, {d['kind']}): bearing {d['bearing_deg']:+.1f} deg, "
+                                  f"distance {d['distance_m']:.2f} m" for d in dets) or "  (nothing detected)"
+        except ToolError as exc:
+            det_lines = f"  (no detections: {exc})"
+        p = self.memory.data["progress"]
+        prog = ", ".join(f"{c} {p['placed'].get(c, 0)}/{n}" for c, n in p["total"].items())
+        held = self.memory.data["holding"]
+        return (f"Time left: {left:.0f} s of {self.cfg.time_limit_s:.0f} s.\n"
+                f"Pose (odometry): x {pose['x']:+.2f} m, y {pose['y']:+.2f} m, heading {pose['heading_deg']:+.1f} deg.\n"
+                f"Holding: {'a ' + held['category'] + ' item' if held else 'nothing'}.\n"
+                f"Placed so far: {prog}.\n"
+                f"Front camera detections now:\n{det_lines}\n"
+                f"Your memory: {self.memory.agent_text()}")
+
+    async def _images(self) -> list[dict[str, Any]]:
+        if not self.cap.send_images or self.frame_source is None or self.jpeg is None:
+            return []
+        parts = []
+        for cam in ("front", "wrist"):
+            frame = self.frame_source(cam)
+            if frame is None:
+                continue
+            data = self.jpeg(frame, 80, self.cap.image_max_width)
+            parts += [{"type": "text", "text": f"{cam} camera now:"},
+                      {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(data).decode()}}]
+        return parts
+
+    @staticmethod
+    def _user(text: str, images: list[dict[str, Any]]) -> dict[str, Any]:
+        if not images:
+            return {"role": "user", "content": text}
+        return {"role": "user", "content": [{"type": "text", "text": text}, *images]}
+
+    # ------------------------------------------------------------------ tools
+    def call(self, name: str, **kwargs: Any) -> Any:
+        """ToolHost.call, from the program's worker thread."""
+        sb = self.sandbox
+        assert sb is not None and self._loop_ref is not None
+        sb.check()
+        if len(self._calls) >= self.cap.max_calls_per_turn:
+            sb.abort(f"tool call limit ({self.cap.max_calls_per_turn} per program) reached")
+            sb.check()
+        rec: dict[str, Any] = {"tool": name, "args": kwargs}
+        self._calls.append(rec)
+        self.stats["tool_calls"] += 1
+        fut = asyncio.run_coroutine_threadsafe(self._tool(name, kwargs), self._loop_ref)
+        try:
+            result = fut.result()
+        except _MissionOver:
+            sb.abort("mission over")
+            raise ProgramAborted("mission over") from None
+        except ToolError as exc:
+            rec["error"] = str(exc)
+            raise
+        rec["result"] = result
+        return result
+
+    async def _tool(self, name: str, kw: dict[str, Any]) -> Any:
+        assert self.memory is not None
+        if name == "get_pose":
+            return self._pose()
+        if name == "read_memory":
+            self.memory.data["pose"] = self._pose()
+            return self.memory.view()
+        if name == "write_memory":
+            self.memory.write(kw["key"], kw["value"])
+            return None
+        if name == "add_note":
+            self.memory.note(kw["text"])
+            return None
+        if name == "detect_obs":
+            if kw.get("camera", "front") != "front":
+                raise ToolError("only camera='front' has detections for now")
+            return self._detect()
+        if name == "move_forward":
+            return await self._move(_number(kw["distance_m"], "distance_m"))
+        if name == "rotate":
+            return await self._rotate(_number(kw["angle_deg"], "angle_deg"))
+        if name == "inference_vla":
+            return await self._vla(kw["instruction"])
+        raise ToolError(f"unknown tool {name!r}")
+
+    async def _move(self, d: float) -> dict[str, Any]:
+        cap = self.cap
+        before = self._pose()
+        if d > cap.max_forward_m or d < -cap.max_backward_m:
+            return {"ok": False, "moved_m": 0.0, "pose": before,
+                    "error": f"refused: distance_m must be between {-cap.max_backward_m} and {cap.max_forward_m}"}
+        if abs(d) < 1e-4:
+            return {"ok": True, "moved_m": 0.0, "pose": before, "error": None}
+        item = await self._step(f"TURN {self.turn}: move", "drive", {"distance_m": round(d, 4)},
+                                f"move_forward({d:.3f})")
+        ok = item.status == "SUCCEEDED"
+        if ok and isinstance(self.world, DummyCapWorld):
+            self.world.drive(d)
+        after = self._pose()
+        h = math.radians(before["heading_deg"])
+        moved = (after["x"] - before["x"]) * math.cos(h) + (after["y"] - before["y"]) * math.sin(h)
+        return {"ok": ok, "moved_m": round(moved, 3), "pose": after, "error": None if ok else _err(item)}
+
+    async def _rotate(self, a: float) -> dict[str, Any]:
+        cap = self.cap
+        if abs(a) > cap.max_rotate_deg:
+            return {"ok": False, "pose": self._pose(),
+                    "error": f"refused: angle_deg must be within +-{cap.max_rotate_deg}"}
+        if abs(a) < 1e-3:
+            return {"ok": True, "pose": self._pose(), "error": None}
+        item = await self._step(f"TURN {self.turn}: rotate", "turn", {"angle_deg": round(a, 2)}, f"rotate({a:.1f})")
+        ok = item.status == "SUCCEEDED"
+        if ok and isinstance(self.world, DummyCapWorld):
+            self.world.turn(a)
+        return {"ok": ok, "pose": self._pose(), "error": None if ok else _err(item)}
+
+    def _refuse(self, why: str) -> dict[str, Any]:
+        self.stats["refusals"] += 1
+        self.bus.log("info", "controller", f"CaP inference_vla refused: {why}")
+        return {"ok": False, "refused": why, "holding": self._held is not None, "error": None}
+
+    async def _vla(self, instruction: Any) -> dict[str, Any]:
+        assert self.memory is not None
+        sentence = instruction if isinstance(instruction, str) else ""
+        if sentence not in self._sentences:
+            return self._refuse(f"{instruction!r} is not one of the sentences: {list(self._sentences)}")
+        action, category = self._sentences[sentence]
+        if action == "pick" and self._held is not None:
+            return self._refuse(f"already holding a {self._held[1]} item: place it first")
+        if action == "place":
+            if self._held is None:
+                return self._refuse("not holding anything")
+            if self._held[1] != category:
+                return self._refuse(f"holding a {self._held[1]} item, but this sentence places {category}")
+        kind = "item" if action == "pick" else "container"
+        want = (self.slots.standoff_by_category.get(category, self.slots.pick_standoff_m) if kind == "item"
+                else self.slots.place_standoff_m)
+        try:
+            self._detect()
+        except ToolError as exc:
+            return self._refuse(f"cannot check the target: {exc}")
+        cands = [d for d in self._dets if d["kind"] == kind and d["category"] == category and d["distance_m"] is not None]
+        if not cands:
+            return self._refuse(f"no {category} {kind} detected in front")
+        g = self.cap.guard
+        best = min(cands, key=lambda d: abs(d["bearing_deg"]))
+        if abs(best["bearing_deg"]) > g.bearing_tol_deg or abs(best["distance_m"] - want) > g.distance_tol_m:
+            return self._refuse(f"{best['label']} at bearing {best['bearing_deg']:+.1f} deg, {best['distance_m']:.3f} m; "
+                                f"need bearing within +-{g.bearing_tol_deg} deg and distance {want:.3f} "
+                                f"+-{g.distance_tol_m} m (move {best['distance_m'] - want:+.3f} m)")
+        if action == "pick":
+            item_id = best.get("_gt") or f"{category}-{self.stats['picks'] + 1}"
+            await self._arm("home", "pose", f"before the pick: arm to the VLA start pose")
+            self.stats["picks"] += 1
+            r = await self._step(f"TURN {self.turn}: pick", "pick", {"item_id": item_id, "category": category},
+                                 f"VLA: {sentence}")
+            ok = r.status == "SUCCEEDED"
+            await self._arm("carry", "hold", "after the pick: fold the arm, keep the grip")
+            if ok:
+                self._held = (item_id, category)
+                self.memory.data["holding"] = {"category": category}
+                if isinstance(self.world, DummyCapWorld):
+                    self.world.pick(item_id)
+            self._rollout("pick", item_id, category, r)
+            return {"ok": ok, "refused": None, "holding": ok, "error": None if ok else _err(r)}
+        assert self._held is not None
+        item_id = self._held[0]
+        await self._arm("home", "hold", "before the place: arm to the VLA start pose, keep the grip")
+        self.stats["places"] += 1
+        r = await self._step(f"TURN {self.turn}: place", "place", {"item_id": item_id, "station": category},
+                             f"VLA: {sentence}")
+        ok = r.status == "SUCCEEDED"
+        await self._arm("carry", "close" if ok else "hold", "after the place: fold the arm")
+        if ok:
+            self._held = None
+            self.memory.data["holding"] = None
+            self.memory.placed(category)
+            self.stats["sorted"] += 1
+            if isinstance(self.world, DummyCapWorld):
+                self.world.place(best.get("_gt") or "")
+        self._rollout("place", item_id, category, r)
+        return {"ok": ok, "refused": None, "holding": self._held is not None, "error": None if ok else _err(r)}
+
+    def _rollout(self, kind: str, item_id: str, category: str, item: Any) -> None:
+        assert self.s is not None and self.mission is not None
+        r = item.result
+        out = (r.outputs if r else {}) or {}
+        v = r.verification if r else None
+        self.rollouts.write({
+            "kind": kind, "controller": "cap", "run_id": self.run_id, "mission_id": self.mission.mission_id,
+            "turn": self.turn, "item_id": item_id, "category": category, "status": item.status,
+            "error": r.error if r else None, "instruction": out.get("instruction"), "gripper": out.get("gripper"),
+            "verification": None if v is None else {"method": v.method, "status": v.status, "notes": v.notes},
+            "environment": self.s.environment, "elapsed_s": round(self._now() - self._t0, 2),
+            "physical_evidence": self.s.environment == "real" and not out.get("mock", False),
+        })
+
+    # -------------------------------------------------------------------- log
+    def _open_log(self, system: str) -> None:
+        self._log_path = None
+        if self.cap.log_dir is None:
+            return
+        d = self.cap.log_dir if Path(self.cap.log_dir).is_absolute() else self.root / self.cap.log_dir
+        d.mkdir(parents=True, exist_ok=True)
+        self._log_path = d / f"{self.run_id}.jsonl"
+        self._write_log({"kind": "start", "run_id": self.run_id, "llm": self.llm.name if self.llm else None,
+                         "environment": self.s.environment if self.s else None, "system": system})
+
+    def _write_log(self, entry: dict[str, Any]) -> None:
+        if self._log_path is None:
+            return
+        entry = {"ts": time.time(), "elapsed_s": round(self._now() - self._t0, 2), **entry}
+        with self._log_path.open("a") as f:
+            f.write(json.dumps(entry, default=str) + "\n")
+
+
+def _number(v: Any, name: str) -> float:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+        raise ToolError(f"{name} must be a finite number, got {v!r}")
+    return float(v)
+
+
+def _err(item: Any) -> str:
+    return (item.result.error if item.result and item.result.error else None) or item.message or item.status
+
+
+def _clip(text: str, n: int) -> str:
+    text = (text or "").rstrip()
+    return text if len(text) <= n else text[: n // 2] + f"\n... ({len(text) - n} characters cut) ...\n" + text[-n // 2:]
+
+
+def _short(v: Any, n: int = 160) -> str:
+    s = json.dumps(v, default=str) if not isinstance(v, str) else v
+    return s if len(s) <= n else s[:n] + "..."
+
+
+def _tool_log(calls: list[dict[str, Any]]) -> str:
+    if not calls:
+        return "  (none)"
+    lines = []
+    for c in calls[-20:]:
+        args = ", ".join(f"{k}={v!r}" for k, v in c["args"].items())
+        res = f"ERROR {c['error']}" if "error" in c else _short(c.get("result"))
+        lines.append(f"  - {c['tool']}({args}) -> {res}")
+    if len(calls) > 20:
+        lines.insert(0, f"  ({len(calls) - 20} earlier calls not shown)")
+    return "\n".join(lines)
+
+
+def _text_only(msg: dict[str, Any]) -> dict[str, Any]:
+    """Earlier user messages keep their text only: images are sent for the latest turn."""
+    c = msg["content"]
+    if isinstance(c, str):
+        return msg
+    return {"role": msg["role"], "content": "\n".join(p["text"] for p in c if p.get("type") == "text")}

@@ -24,3 +24,9 @@ missions:
     description: Same as scripted_centre but drives straight from item to container to the next item (back to the centre only to retry and at the end).
     controller: script
     settings: {script_variant: direct}
+
+  - id: cap_sort
+    name: Code-as-policy - sort every item
+    description: A language model writes one short program per turn (move_forward, rotate, detect_obs, inference_vla with the 6 exact sentences, memory). Ends when every item is placed, at the time limit, at cap.max_turns, or when the model replies FINISH. LLM from cap.llm (fake = scripted replies). docs/CAP.md.
+    controller: cap
+    settings: {}

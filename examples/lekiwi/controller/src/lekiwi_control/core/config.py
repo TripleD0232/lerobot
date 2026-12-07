@@ -237,6 +237,65 @@ class TaskConfig(BaseModel):
     keep_queue_items: int = Field(60, ge=10)     # older finished queue items are pruned
 
 
+class CapLlmConfig(BaseModel):
+    """The code-writing model. `fake` = a scripted reply list (tests, no network); `openrouter` =
+    OpenAI-compatible chat API at openrouter.ai. The key is read from the environment variable
+    `api_key_env` or the file `api_key_file` (configs/local.yaml only, never committed)."""
+
+    provider: str = Field("fake", pattern="^(fake|openrouter)$")
+    model: str | None = None              # OpenRouter model id; set in configs/local.yaml
+    base_url: str = "https://openrouter.ai/api/v1"
+    api_key_env: str = "OPENROUTER_API_KEY"
+    api_key_file: Path | None = None
+    temperature: float = Field(0.2, ge=0, le=2)
+    max_tokens: int = Field(2000, ge=64)
+    timeout_s: float = Field(90.0, gt=0)
+    fake_replies: Path | None = None      # provider fake: YAML list of replies (strings)
+
+
+class CapGuardConfig(BaseModel):
+    """inference_vla() checks before the VLA runs (DESIGN values, tune on the robot): the target
+    detection must be within these of bearing 0 and of the category's standoff (configs/slots.yaml)."""
+
+    bearing_tol_deg: float = Field(6.0, gt=0)
+    distance_tol_m: float = Field(0.05, gt=0)
+
+
+class CapOracleConfig(BaseModel):
+    """Ground-truth detector for dummy / paraflex (cap/world.py): object positions projected through
+    perception.camera_model.CameraModel. Object sizes are SIM STAND-INS, not measurements; small
+    or far objects drop out by the camera model's minimum box size and `max_range_m`."""
+
+    max_range_m: float = Field(1.6, gt=0)
+    distance_noise_m: float = Field(0.0, ge=0)
+    bearing_noise_deg: float = Field(0.0, ge=0)
+    seed: int = 0
+    size_by_category: dict[str, tuple[float, float]] = Field(default_factory=lambda: {
+        "screws": (0.006, 0.012), "markers": (0.008, 0.014), "tools": (0.015, 0.025)})  # (radius, height) m
+    container_size: tuple[float, float] = (0.08, 0.08)
+
+
+class CapConfig(BaseModel):
+    """Code-as-policy controller (docs/CAP.md). Each turn the model writes one short Python program
+    that calls the tools in cap/tools.py; the program runs, and its output is the next turn's input."""
+
+    prompts_dir: Path = Path("configs/cap/prompts")
+    task: str = "sort_items"                 # prompts/tasks/<task>/
+    llm: CapLlmConfig = Field(default_factory=CapLlmConfig)
+    max_turns: int = Field(40, ge=1)
+    history_turns: int = Field(4, ge=1)      # earlier turns kept in the chat (images only on the latest)
+    turn_timeout_s: float = Field(150.0, gt=0)   # one program, wall clock
+    max_calls_per_turn: int = Field(30, ge=1)    # tool calls per program
+    max_forward_m: float = Field(1.0, gt=0)      # move_forward() per call
+    max_backward_m: float = Field(0.30, gt=0)
+    max_rotate_deg: float = Field(180.0, gt=0, le=180)
+    send_images: bool = True                 # front + wrist frames each turn (when the backend has them)
+    image_max_width: int = Field(512, ge=64)
+    guard: CapGuardConfig = Field(default_factory=CapGuardConfig)
+    oracle: CapOracleConfig = Field(default_factory=CapOracleConfig)
+    log_dir: Path | None = Path("logs/cap")  # one JSONL per run: prompts (text), replies, code, output
+
+
 class AppConfig(BaseModel):
     server: ServerConfig = Field(default_factory=ServerConfig)
     environment: str = "dummy"
@@ -251,6 +310,7 @@ class AppConfig(BaseModel):
     circle: CircleConfig = Field(default_factory=CircleConfig)
     task: TaskConfig = Field(default_factory=TaskConfig)
     script: ScriptConfig = Field(default_factory=ScriptConfig)
+    cap: CapConfig = Field(default_factory=CapConfig)
     root: Path = PACKAGE_ROOT  # base for relative paths
 
     def resolve(self, path: Path) -> Path:

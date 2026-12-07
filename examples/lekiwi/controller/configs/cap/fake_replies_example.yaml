@@ -1,0 +1,86 @@
+# Scripted "model" replies for the CaP controller (cap.llm.provider: fake), replayed in order;
+# after the last one the controller gets FINISH. No network, no cost. Used by tests/test_cap.py and
+#   python scripts/run_mission.py --env paraflex --mission cap_sort --llm fake --replies configs/cap/fake_replies_example.yaml
+# Turn 1 defines helpers from the public tools only; every later turn does one subtask (pick or
+# place). It is a hand-written stand-in for a model, to test the controller, not a reference policy.
+replies:
+  - |
+    CONTINUE
+    ```python
+    STAND = {"screws": 0.246, "markers": 0.262, "tools": 0.277}
+    PICK = {"screws": "Grab the screw", "markers": "Grasp the marker", "tools": "Pick up the tool"}
+    PLACE = {"screws": "Place the screw in the green box", "markers": "Place the marker in the white bin",
+             "tools": "Place the tool in the blue box"}
+    CONTAINER_HINT = {"markers": 0, "tools": 108, "screws": -108}   # layout hints of the prompt
+
+    def nearest(kind, category):
+        ds = [d for d in detect_obs() if d["kind"] == kind and d["category"] == category]
+        return min(ds, key=lambda d: abs(d["bearing_deg"])) if ds else None
+
+    def search(kind, category):
+        for _ in range(12):
+            d = nearest(kind, category)
+            if d:
+                return d
+            rotate(30)
+        return None
+
+    def approach(kind, category, standoff):
+        d = search(kind, category)
+        for _ in range(5):
+            if d is None:
+                return None
+            if abs(d["bearing_deg"]) > 2:
+                rotate(d["bearing_deg"])
+                d = nearest(kind, category)
+                if d is None:
+                    return None
+            step = d["distance_m"] - standoff
+            if abs(step) <= 0.02 and abs(d["bearing_deg"]) <= 3:
+                return d
+            move_forward(max(-0.25, min(0.8, step)))
+            d = nearest(kind, category)
+        return d
+
+    def face(heading):
+        a = (heading - get_pose()["heading_deg"] + 180) % 360 - 180
+        if abs(a) > 1:
+            rotate(a)
+
+    print("helpers ready")
+    ```
+  - &step |
+    One subtask: place what I hold, else pick the next item.
+    CONTINUE
+    ```python
+    mem = read_memory()
+    if mem["holding"]:
+        cat = mem["holding"]["category"]
+        face(CONTAINER_HINT[cat])
+        approach("container", cat, 0.35)
+        r = inference_vla(PLACE[cat])
+        print("place", cat, r["ok"], r["refused"])
+        if r["ok"]:
+            add_note(f"sorted one {cat}")
+    else:
+        p = mem["progress"]
+        cat = [c for c, n in p["total"].items() if p["placed"][c] < n][0]
+        approach("item", cat, STAND[cat])
+        r = inference_vla(PICK[cat])
+        print("pick", cat, r["ok"], r["refused"])
+    ```
+  - *step
+  - *step
+  - *step
+  - *step
+  - *step
+  - *step
+  - *step
+  - *step
+  - *step
+  - *step
+  - *step
+  - *step
+  - *step
+  - *step
+  - *step
