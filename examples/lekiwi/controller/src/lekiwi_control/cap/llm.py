@@ -123,14 +123,19 @@ def parse_reply(text: str) -> Reply:
     """`CONTINUE` + one ```python block, or `FINISH` (case-sensitive keywords, as CaP-X's
     REGENERATE / FINISH). Text before the keyword (reasoning) is allowed."""
     text = text or ""
+    full = text
+    cut = text.rfind("</think>")       # some models leak their reasoning (with draft code) before this tag
+    if cut >= 0:
+        text = text[cut + len("</think>"):]
     k = _KEYWORD.search(text)          # first keyword at the start of a line, outside code
     m = _FENCE.search(text, k.end() if k else 0)
     if k is not None and (m is None or k.start() < m.start()):
         if k.group(1) == "FINISH":
-            return Reply("finish", None, text)
+            return Reply("finish", None, full)
         if m is None:
-            return Reply("invalid", None, text, "CONTINUE without a ```python code block")
-        return Reply("continue", m.group(1).strip("\n"), text)
+            return Reply("invalid", None, full, "CONTINUE without a ```python code block")
+        return Reply("continue", m.group(1).strip("\n"), full)
     if m is not None:
-        return Reply("invalid", m.group(1), text, "reply must start with CONTINUE (before the code) or be FINISH")
-    return Reply("invalid", None, text, "reply has neither CONTINUE + code nor FINISH")
+        # code without the keyword: models often drop it; run the code (the prompt still asks for CONTINUE)
+        return Reply("continue", m.group(1).strip("\n"), full, "CONTINUE keyword missing (code run anyway)")
+    return Reply("invalid", None, full, "reply has neither CONTINUE + code nor FINISH")

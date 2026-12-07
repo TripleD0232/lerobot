@@ -153,6 +153,8 @@ class CapController(ScriptController):
             try:
                 reply_text = await asyncio.to_thread(self.llm.complete, messages)
             except LlmError as exc:
+                self.stats["error"] = str(exc)[:1000]
+                self._write_log({"kind": "llm_error", "turn": turn, "error": str(exc)})
                 self._end("failed", f"language model error: {exc}", "llm_error")
                 await self._halt("CaP: language model error")
                 return

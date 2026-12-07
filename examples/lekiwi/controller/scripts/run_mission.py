@@ -169,6 +169,8 @@ async def main(a: argparse.Namespace) -> int:
         keys = (("sorted", "turn", "picks", "places", "refusals", "tool_calls", "program_errors", "llm")
                 if cap else ("sorted", "skips", "given_up", "retries", "pick_attempts", "place_attempts"))
         print(f"mission {m.state}: " + json.dumps({k: d.get(k) for k in (*keys, "elapsed_s", "end_reason")}))
+        if d.get("error"):
+            print(f"error: {d['error']}")
         return 0 if m.state == "completed" else 1
     except (KeyboardInterrupt, asyncio.CancelledError):
         print("\nstopping")

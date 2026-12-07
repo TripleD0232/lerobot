@@ -71,7 +71,10 @@ def test_parse_reply() -> None:
     assert parse_reply("thinking: I could FINISH later...\nCONTINUE\n```python\nprint(1)\n```").decision == "continue"
     assert parse_reply("All done.\nFINISH").decision == "finish"
     assert parse_reply("**FINISH**").decision == "finish"
-    assert parse_reply("```python\nx=1\n```").decision == "invalid"
+    r = parse_reply("Let me look first.\n```python\nx=1\n```")      # keyword dropped: still run
+    assert r.decision == "continue" and r.code == "x=1" and "missing" in r.problem
+    r = parse_reply("draft:\n```python\nbad()\n```\nCONTINUE</think>CONTINUE\n```python\ngood()\n```")
+    assert r.code == "good()"                                         # leaked reasoning ignored
     assert parse_reply("CONTINUE but no code").decision == "invalid"
     assert parse_reply("CONTINUE\n```python\nprint('FINISH')\n```").decision == "continue"
 
