@@ -144,10 +144,49 @@ def test_cap_sorts_every_item_in_dummy(capc: TestClient, tmp_path: Path) -> None
     # the turn log: system prompt + one line per turn
     log = next((tmp_path / "cap").glob("cap_sort-*.jsonl")).read_text().splitlines()
     assert json.loads(log[0])["kind"] == "start" and "Grab the screw" in json.loads(log[0])["system"]
-    assert len(log) == 1 + 5
+    assert len(log) == 1 + 5 + 1 and json.loads(log[-1])["kind"] == "end"
+    assert json.loads(log[-1])["stats"]["end_reason"] == "all_sorted"
+    assert all("t0" in c and "t1" in c for c in json.loads(log[2])["calls"])
     # the model saw the observation each turn: detections and time left
     second_user = cc.llm.calls[1][-1]["content"]
     assert "Turn 1: your last program ran." in second_user and "Time left:" in second_user
+    # the replay API reads the same log
+    runs = capc.get("/api/replays").json()
+    assert runs[0]["run_id"] == m["details"]["run_id"] and runs[0]["sorted"] == 2 and runs[0]["finished"]
+    rp = capc.get(f"/api/replays/{runs[0]['run_id']}").json()
+    assert len(rp["turns"]) == 5 and rp["end"]["reason"] == "all_sorted" and rp["frames"] == {}
+    assert capc.get("/api/replays/..%2F..%2Fetc").status_code == 404
+    assert capc.get(f"/api/replays/{runs[0]['run_id']}/frames/front/0.jpg").status_code == 404
+    assert capc.get("/replay.html").status_code == 200 and capc.get("/replay.js").status_code == 200
+
+
+def test_frame_recorder(tmp_path: Path) -> None:
+    import asyncio
+
+    import numpy as np
+
+    from lekiwi_control.cap.recorder import FrameRecorder
+    from lekiwi_control.core.jpeg import default_jpeg_encoder
+
+    frames = {"front": np.zeros((48, 64, 3), np.uint8), "wrist": np.full((48, 64, 3), 200, np.uint8)}
+    clock = {"t": 0.0}
+
+    async def go() -> FrameRecorder:
+        rec = FrameRecorder(tmp_path / "run", ["front", "wrist", "overview"], 50.0, frames.get,
+                            default_jpeg_encoder()[0], lambda: clock["t"])
+        rec.start()
+        await asyncio.sleep(0.1)
+        frames["front"] = np.ones((48, 64, 3), np.uint8)   # a new front frame; wrist unchanged
+        clock["t"] = 1.5
+        await asyncio.sleep(0.1)
+        rec.stop()
+        return rec
+
+    rec = asyncio.run(go())
+    assert rec.count == {"front": 2, "wrist": 1}       # unchanged frames are not saved twice; no overview camera
+    idx = [json.loads(ln) for ln in (tmp_path / "run" / "frames.jsonl").read_text().splitlines()]
+    assert [(i["cam"], i["n"], i["t"]) for i in idx] == [("front", 0, 0.0), ("wrist", 0, 0.0), ("front", 1, 1.5)]
+    assert (tmp_path / "run" / "frames" / "front" / "00001.jpg").read_bytes()[:2] == b"\xff\xd8"
 
 
 APPROACH_STEP = '''One item: pick and place it.

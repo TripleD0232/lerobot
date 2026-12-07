@@ -28,6 +28,7 @@ from typing import Any
 from ..cap.llm import LlmClient, LlmError, parse_reply
 from ..cap.memory import CapMemory
 from ..cap.prompts import CapPrompts, format_observation, task_fill, vla_sentences
+from ..cap.recorder import FrameRecorder
 from ..cap.sandbox import ProgramAborted, Sandbox
 from ..cap.tools import ApproachTask, LekiwiTools, ToolError
 from ..cap.world import DummyCapWorld, oracle_detect
@@ -75,6 +76,7 @@ class CapController(ScriptController):
         self._dets: list[dict[str, Any]] = []
         self._rng = random.Random(0)
         self._log_path: Path | None = None
+        self._recorder: FrameRecorder | None = None
 
     # ------------------------------------------------------------------ control
     def start(self, mission_id: str, competition: bool | None = None) -> MissionState:
@@ -135,6 +137,13 @@ class CapController(ScriptController):
     def _end(self, state: str, message: str, reason: str) -> None:
         if self.sandbox is not None:
             self.sandbox.abort(f"mission over: {reason}")
+        if self._recorder is not None:
+            self._recorder.stop()
+            self._recorder = None
+        if self._log_path is not None:   # before the state changes: readers waiting on it see a complete log
+            self._write_log({"kind": "end", "state": state, "message": message, "reason": reason,
+                             "stats": {**self.stats, "end_reason": reason}})
+            self._log_path = None
         super()._end(state, message, reason)
 
     # --------------------------------------------------------------------- loop
@@ -187,6 +196,7 @@ class CapController(ScriptController):
             self.bus.changed()
             keep = history[-2 * cap.history_turns:]
             messages = [{"role": "system", "content": system}, *keep, user]
+            t_model = self._elapsed()
             try:
                 reply_text = await asyncio.to_thread(self.llm.complete, messages)
             except LlmError as exc:
@@ -201,7 +211,8 @@ class CapController(ScriptController):
             reply = parse_reply(reply_text)
             history += [_text_only(user), {"role": "assistant", "content": reply_text}]
             entry: dict[str, Any] = {"turn": turn, "reply": reply_text, "decision": reply.decision,
-                                     "cost_usd": self.stats["cost_usd"]}
+                                     "cost_usd": self.stats["cost_usd"], "t_model": t_model,
+                                     "t_reply": self._elapsed()}
             self.transcript.append(entry)
             self.bus.decision({"ts": time.time(), "mission_id": self.mission.mission_id, "node": f"TURN {turn}",
                                "action_id": "cap_program", "rationale": reply.decision,
@@ -373,7 +384,7 @@ class CapController(ScriptController):
         if len(self._calls) >= self.cap.max_calls_per_turn:
             sb.abort(f"tool call limit ({self.cap.max_calls_per_turn} per program) reached")
             sb.check()
-        rec: dict[str, Any] = {"tool": name, "args": kwargs}
+        rec: dict[str, Any] = {"tool": name, "args": kwargs, "t0": self._elapsed()}
         self._calls.append(rec)
         self.stats["tool_calls"] += 1
         fut = asyncio.run_coroutine_threadsafe(self._tool(name, kwargs), self._loop_ref)
@@ -383,9 +394,9 @@ class CapController(ScriptController):
             sb.abort("mission over")
             raise ProgramAborted("mission over") from None
         except ToolError as exc:
-            rec["error"] = str(exc)
+            rec["error"], rec["t1"] = str(exc), self._elapsed()
             raise
-        rec["result"] = result
+        rec["result"], rec["t1"] = result, self._elapsed()
         return result
 
     async def _tool(self, name: str, kw: dict[str, Any]) -> Any:
@@ -646,7 +657,17 @@ class CapController(ScriptController):
         d.mkdir(parents=True, exist_ok=True)
         self._log_path = d / f"{self.run_id}.jsonl"
         self._write_log({"kind": "start", "run_id": self.run_id, "llm": self.llm.name if self.llm else None,
-                         "environment": self.s.environment if self.s else None, "system": system})
+                         "environment": self.s.environment if self.s else None, "system": system,
+                         "time_limit_s": self.cfg.time_limit_s})
+        rc = self.cap.record
+        if rc.fps > 0 and self.frame_source is not None and self.jpeg is not None:
+            self._recorder = FrameRecorder(d / self.run_id, rc.cameras, rc.fps, self.frame_source, self.jpeg,
+                                           self._elapsed, rc.max_width, rc.quality)
+            self._recorder.start()
+
+    def _elapsed(self) -> float:
+        """Seconds since the run started (the clock of "elapsed_s", tool-call times and recorded frames)."""
+        return round(self._now() - self._t0, 3)
 
     def _write_log(self, entry: dict[str, Any]) -> None:
         if self._log_path is None:

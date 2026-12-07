@@ -327,6 +327,16 @@ class CapVisionConfig(BaseModel):
     image_max_width: int = Field(640, gt=0)
 
 
+class CapRecordConfig(BaseModel):
+    """Camera recording for the dashboard's replay page (/replay.html): JPEG frames in
+    <log_dir>/<run_id>/frames/<camera>/, indexed in <log_dir>/<run_id>/frames.jsonl."""
+
+    fps: float = Field(4.0, ge=0)            # 0 = off
+    cameras: list[str] = Field(default_factory=lambda: ["front", "wrist", "overview"])   # missing ones are skipped
+    max_width: int = Field(480, ge=64)
+    quality: int = Field(70, ge=10, le=95)
+
+
 class CapConfig(BaseModel):
     """Code-as-policy controller (docs/CAP.md). Each turn the model writes one short Python program
     that calls the tools in cap/tools.py; the program runs, and its output is the next turn's input."""
@@ -351,6 +361,7 @@ class CapConfig(BaseModel):
     vision: CapVisionConfig = Field(default_factory=CapVisionConfig)
     detector: CapDetectorConfig = Field(default_factory=CapDetectorConfig)
     log_dir: Path | None = Path("logs/cap")  # one JSONL per run: prompts (text), replies, code, output
+    record: CapRecordConfig = Field(default_factory=CapRecordConfig)
 
 
 class AppConfig(BaseModel):

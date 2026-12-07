@@ -85,7 +85,26 @@ python scripts/run_mission.py --env paraflex --mission cap_sort --llm openrouter
 # dashboard: Controller cap -> mission cap_sort -> Start (uses cap.llm from the config)
 python scripts/checks/check_config.py    # free: model, key, camera, prompt, detector health
 python scripts/checks/show_prompt.py     # free: the full prompt -> outputs/cap_prompt.md
+python scripts/checks/cap_log_to_py.py   # free: run logs -> outputs/cap_code/<run_id>/turn_NN.py
 ```
+
+### Replays (dashboard: Replays, `/replay.html`)
+
+Every CaP run writes `logs/cap/<run_id>.jsonl`. That is:
+- a start line with the system prompt;
+- one line per turn: reply, code, output, and tool calls with start and end times;
+- an end line with the result.
+
+It also records the front, wrist and overview (sim) cameras at 4 fps into `logs/cap/<run_id>/`
+(`cap.record`; `fps: 0` turns it off). A 6-minute run takes about 50 MB.
+
+The replay page lists every run. Pick one, then play or scrub its timeline. It shows:
+- the cameras, with the boxes of the last `detect_obs` drawn on the front image (faded once the robot moves);
+- the current turn's reasoning, code and tool calls (the running one highlighted), and the printed output;
+- a turn bar: grey = model thinking, blue = program running, green / red / amber marks = VLA ok / failed / refused.
+
+Older logs replay without video. `#run=<id>&t=<seconds>` links to a moment.
+Keys: Space play, arrow keys ±2 s, `[` `]` turn, `,` `.` tool call.
 
 ### Approach tools (2026-12-07)
 
