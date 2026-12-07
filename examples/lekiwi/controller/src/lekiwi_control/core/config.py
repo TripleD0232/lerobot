@@ -207,7 +207,8 @@ class SmolVlaConfig(BaseModel):
     teammate's paraflex_sim/eval_smolvla.py does. The saved preprocessor renames front / wrist to
     camera1 / camera2 (the training rename map); the device comes from the saved policy config."""
 
-    path: str = "jjjff/smolvla_paraflex_unfrozen"   # Hub id or local pretrained_model dir (ask the team which)
+    path: str = "Maxwell-HSU/lekiwi-final-smolvla-real"  # Hub id or local pretrained_model dir
+    subfolder: str | None = "checkpoint-030000"     # checkpoint dir inside a Hub repo (only it is downloaded)
     revision: str | None = None                     # Hub revision (default: main)
     fps: float = Field(30.0, gt=0)                  # action rate of the training data
     n_action_steps: int | None = Field(None, ge=1)  # actions used per chunk; null = the policy's own

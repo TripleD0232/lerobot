@@ -9,7 +9,11 @@ with), `prepare_observation_for_inference(obs, device, task, "lekiwi_client")`,
 Chunks are played back by elapsed time at `fps` (the control loop may tick slower than 30 Hz);
 a new chunk is inferred when `n_action_steps` actions have been used. Only the arm keys are
 returned: the VLA skill forces the base to zero. Whether a run is over is decided by the skill's
-stop rule, not here.
+stop rule, not here. The state is always the 9 dataset values (6 arm joints + 3 base velocities), as
+lerobot-rollout sends them: the Maxwell-HSU lekiwi-final-smolvla-* config.json declares
+observation.state [6], but the saved normalizer stats are 9-dim and the normalizer does not slice,
+so 6 values would fail (scripts/check_vla_checkpoint.py reports both). No RTC here (lerobot-rollout
+uses --inference.type=rtc): expect a short pause and less smooth motion at every new chunk.
 
 UNTESTED on hardware and not run in automated tests (needs lerobot, torch and a GPU). On the real
 robot it needs `real.motion.arm_enabled` (each joint target step-limited by the backend).
@@ -29,6 +33,19 @@ log = logging.getLogger("lekiwi_control.smolvla")
 STATE_NAMES = ("arm_shoulder_pan.pos", "arm_shoulder_lift.pos", "arm_elbow_flex.pos", "arm_wrist_flex.pos",
                "arm_wrist_roll.pos", "arm_gripper.pos", "x.vel", "y.vel", "theta.vel")  # dataset order
 ARM_KEYS = STATE_NAMES[:6]
+
+
+def resolve_checkpoint(cfg: Any) -> str:
+    """Local checkpoint dir for `cfg.path` (+ `cfg.subfolder`): a local dir as is, else the Hub repo
+    (only the subfolder is downloaded; the Maxwell-HSU repos keep 16 checkpoints and nothing at the root)."""
+    sub = getattr(cfg, "subfolder", None)
+    local = Path(cfg.path).expanduser()
+    if local.exists():
+        return str(local / sub if sub and (local / sub).is_dir() else local)
+    from huggingface_hub import snapshot_download  # noqa: PLC0415
+
+    root = snapshot_download(cfg.path, revision=cfg.revision, allow_patterns=[f"{sub}/*"] if sub else None)
+    return str(Path(root) / sub) if sub else root
 
 
 class SmolVlaProvider:
@@ -51,11 +68,7 @@ class SmolVlaProvider:
             from lerobot.configs.policies import PreTrainedConfig  # noqa: PLC0415
             from lerobot.policies.factory import get_policy_class, make_pre_post_processors  # noqa: PLC0415
 
-            path = self.cfg.path
-            if not Path(path).exists():
-                from huggingface_hub import snapshot_download  # noqa: PLC0415
-
-                path = snapshot_download(path, revision=self.cfg.revision)
+            path = resolve_checkpoint(self.cfg)
             t0 = time.monotonic()
             config = PreTrainedConfig.from_pretrained(path)
             policy = get_policy_class(config.type).from_pretrained(path)
@@ -89,6 +102,7 @@ class SmolVlaRun:
     def _infer(self) -> Any:
         import numpy as np  # noqa: PLC0415
         import torch  # noqa: PLC0415
+
         from lerobot.policies.utils import prepare_observation_for_inference  # noqa: PLC0415
 
         obs = self.observe()

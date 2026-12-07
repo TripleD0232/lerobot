@@ -27,8 +27,10 @@ class FakeFrame:
 
 
 class FakeLeKiwiClient:
-    def __init__(self, cfg: Any, fail_connect: str | None = None) -> None:
+    def __init__(self, cfg: Any, fail_connect: str | None = None, follow_arm: bool = False) -> None:
         self.cfg = cfg
+        self.follow_arm = follow_arm  # True: the arm reports the last commanded joint targets (script dry runs)
+        self._arm_cmd: dict[str, float] = {}
         self.remote_ip = cfg.remote_ip
         self.fail_connect = fail_connect
         self.is_connected = False
@@ -48,6 +50,7 @@ class FakeLeKiwiClient:
     def _message(self) -> dict[str, Any]:
         self.seq += 1
         obs: dict[str, Any] = {k: float(i) + self.seq / 1000 for i, k in enumerate(ARM_KEYS)}
+        obs.update(self._arm_cmd)
         obs.update({"x.vel": 0.0, "y.vel": 0.0, "theta.vel": 0.0})
         obs["observation.state"] = [obs[k] for k in (*ARM_KEYS, *BASE_KEYS)]
         for name, shape in CAMERA_SHAPES.items():
@@ -65,6 +68,9 @@ class FakeLeKiwiClient:
 
     def send_action(self, action: dict) -> dict:
         self.sent_actions.append(dict(action))
+        if self.follow_arm:
+            with self._mu:
+                self._arm_cmd.update({k: float(v) for k, v in action.items() if k in ARM_KEYS})
         return dict(action)
 
     def disconnect(self) -> None:
@@ -77,12 +83,13 @@ class FakeLeKiwiClient:
 class FakeFactory:
     """`client_factory` for RealLeKiwiBackend; keeps every client it built."""
 
-    def __init__(self, fail_connect: str | None = None) -> None:
+    def __init__(self, fail_connect: str | None = None, follow_arm: bool = False) -> None:
         self.fail_connect = fail_connect
+        self.follow_arm = follow_arm
         self.clients: list[FakeLeKiwiClient] = []
 
     def __call__(self, cfg: Any) -> FakeLeKiwiClient:
-        client = FakeLeKiwiClient(cfg, self.fail_connect)
+        client = FakeLeKiwiClient(cfg, self.fail_connect, self.follow_arm)
         self.clients.append(client)
         return client
 
