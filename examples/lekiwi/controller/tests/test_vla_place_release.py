@@ -57,7 +57,7 @@ def run_place(peak: float) -> dict[str, Any]:
     import asyncio  # noqa: PLC0415
 
     provider = SimpleNamespace(make=lambda kind, instr, params: Policy(peak))
-    script = ScriptConfig(vla=VlaRunConfig(still_s=0.5, timeout_s=20.0))
+    script = ScriptConfig(vla=VlaRunConfig(still_s=0.5, attempt_timeout_s=20.0))
     settings = SimpleNamespace(vla=provider, script=script,
                                categories=CategoryMap.load(REPO / "configs" / "categories.yaml"))
     ctx = SkillContext("ex", "place", "policy", None, lambda *_: None, lambda *_: None, None, robot=Port())

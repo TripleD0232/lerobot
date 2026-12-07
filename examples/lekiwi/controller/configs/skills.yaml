@@ -93,7 +93,7 @@ skills:
     default_implementation: policy
     handlers: {policy: "lekiwi_control.skills.vla:pick_vla"}
     environments: [dummy, paraflex, real]
-    timeout_s: 90
+    timeout_s: 120   # 3 VLA attempts x 15 s + arm back home in between
     verification: auto
     policy: {kind: vla, model: null, instruction: "{pick_instruction}"}
 
@@ -117,6 +117,6 @@ skills:
     default_implementation: policy
     handlers: {policy: "lekiwi_control.skills.vla:place_vla"}
     environments: [dummy, paraflex, real]
-    timeout_s: 90
+    timeout_s: 120   # 3 VLA attempts x 15 s + arm back home in between
     verification: auto
     policy: {kind: vla, model: null, instruction: "{place_instruction}"}

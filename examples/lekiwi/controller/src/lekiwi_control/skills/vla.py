@@ -5,12 +5,12 @@ The skill owns the robot for the whole execution: every control tick it reads th
 asks the policy for `arm_*.pos` targets and sends them with the base forced to zero. It ends the
 execution itself (the policy does not say "done"):
 
-- **home**: the arm left the home pose (arming), came back and stayed still at home for
-  `still_s` -> finished; then the gripper decides success (pick: closed on something,
-  place: open);
-- **timeout**: not finished within `timeout_s`;
-- **stuck**: still, away from home, for `stuck_s`;
-- **idle**: never left home and stayed still for `stuck_s` (policy did nothing).
+Stop rule (author's design 2026-12-07; numbers in `script.vla`, core.config.VlaRunConfig):
+not checked during the first `min_run_s`; then the run is **done** when no arm joint moved more
+than `still_tol_deg` over the last `still_s` AND every joint is within `home_tol_deg` of home.
+An attempt that is not done after `attempt_timeout_s` ends there: near home -> done anyway,
+otherwise the arm is brought back to home and the VLA runs again, up to `max_attempts` in all.
+Then the gripper decides success (pick: closed on something; place: opened during the run).
 
 `place(release=true)` skips the policy and only opens the gripper where the arm is (last resort
 after failed places, so the next pick starts with an empty gripper).
@@ -23,6 +23,7 @@ The policy comes from `SkillSettings.vla` (a provider with `make(kind, instructi
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from typing import Any
 
 from ..core.registry import SkillSpec
@@ -35,56 +36,41 @@ GRIPPER = "arm_gripper.pos"
 
 
 class VlaStopRule:
-    """Decides when a VLA execution is over from the arm joint stream (degrees)."""
+    """Decides when one VLA attempt is over from the arm joint stream (degrees)."""
 
     def __init__(self, cfg: Any, home: dict[str, float]) -> None:
         self.cfg = cfg
         self.home = {k: float(v) for k, v in home.items() if k in ARM_JOINT_KEYS}
         if not self.home:
             raise ValueError("home pose has no arm joints")
-        self.t0: float | None = None
-        self.prev: tuple[float, dict[str, float]] | None = None
-        self.armed = False
-        self.home_since: float | None = None
-        self.stuck_since: float | None = None
-        self.idle_since: float | None = None
+        self.hist: deque[tuple[float, dict[str, float]]] = deque()
         self.max_away = 0.0
 
     def distance(self, arm: dict[str, float]) -> float:
         return max(abs(float(arm[k]) - v) for k, v in self.home.items() if k in arm)
 
+    def still(self, t: float) -> bool:
+        """No joint moved more than still_tol_deg over the last still_s (needs that much history)."""
+        if not self.hist or self.hist[0][0] > t - self.cfg.still_s + 1e-9:
+            return False
+        return all(max(a[k] for _, a in self.hist) - min(a[k] for _, a in self.hist) <= self.cfg.still_tol_deg
+                   for k in self.home)
+
     def update(self, t: float, arm: dict[str, float]) -> str | None:
+        """t: seconds since the attempt started. Returns "home" (done), "timeout" or None (keep going)."""
         c = self.cfg
-        if self.t0 is None:
-            self.t0 = t
-        elapsed = t - self.t0
         dist = self.distance(arm)
         self.max_away = max(self.max_away, dist)
-        speed = 0.0
-        if self.prev is not None and t > self.prev[0]:
-            pt, pa = self.prev
-            speed = max(abs(float(arm[k]) - pa[k]) for k in self.home if k in arm and k in pa) / (t - pt)
-        self.prev = (t, {k: float(arm[k]) for k in self.home if k in arm})
-        if dist > c.leave_home_deg:
-            self.armed = True
-        if elapsed >= c.timeout_s:
-            return "timeout"
-        still = speed <= c.still_deg_s
-        at_home = dist <= c.home_tol_deg
-        if elapsed < c.min_run_s:
-            return None
-        self.home_since = (self.home_since if self.home_since is not None else t) if (
-            self.armed and at_home and still) else None
-        if self.home_since is not None and t - self.home_since >= c.still_s:
+        if t < c.min_run_s:
+            return None          # stillness only counts from min_run_s on: done no earlier than min_run + still
+        self.hist.append((t, {k: float(arm[k]) for k in self.home if k in arm}))
+        while len(self.hist) > 1 and self.hist[1][0] <= t - c.still_s:
+            self.hist.popleft()   # keep exactly one sample at or before the window start
+        near = dist <= c.home_tol_deg
+        if near and self.still(t):
             return "home"
-        self.stuck_since = (self.stuck_since if self.stuck_since is not None else t) if (
-            self.armed and not at_home and still) else None
-        if self.stuck_since is not None and t - self.stuck_since >= c.stuck_s:
-            return "stuck"
-        self.idle_since = (self.idle_since if self.idle_since is not None else t) if (
-            not self.armed and still) else None
-        if self.idle_since is not None and t - self.idle_since >= c.stuck_s:
-            return "idle"
+        if t >= c.attempt_timeout_s:
+            return "home" if near else "timeout"
         return None
 
 
@@ -130,33 +116,49 @@ class VlaSkill:
             ctx.report_progress(0.02, "loading the VLA model")
             await asyncio.to_thread(provider.ensure_loaded)
             await port.act(0.0, 0.0, 0.0)  # fresh observation after the wait
-        policy = provider.make(self.kind, instruction, parameters)
-        rule = VlaStopRule(script.vla, script.poses["home"])
-        ctx.report_progress(0.05, f"VLA: {instruction}")
-        t0 = _now(port)
-        end = None
+        vcfg = script.vla
+        t_start = _now(port)
         arm = port.arm_state()
         max_grip = float(arm.get(GRIPPER, 0.0))
-        while end is None:
-            t = _now(port) - t0
-            end = rule.update(t, arm)
-            if end is not None:
-                break
-            targets = policy.step(t, arm) or {}
-            await port.act(0.0, 0.0, 0.0, arm=targets)  # base forced to zero during the VLA
+        tries: list[dict[str, Any]] = []
+        end, policy, rule = None, None, None
+        for attempt in range(1, vcfg.max_attempts + 1):
+            if attempt > 1:  # not near home after attempt_timeout_s: arm back home, run the VLA again
+                ctx.report_progress(0.05, f"VLA attempt {attempt}/{vcfg.max_attempts}: arm back to home first")
+                await self._to_home(port, script, keep_gripper=self.kind == "place")
+            policy = provider.make(self.kind, instruction, parameters)
+            rule = VlaStopRule(vcfg, script.poses["home"])
+            ctx.report_progress(0.05, f"VLA: {instruction} (attempt {attempt}/{vcfg.max_attempts})")
+            t0 = _now(port)
+            end = None
             arm = port.arm_state()
-            max_grip = max(max_grip, float(arm.get(GRIPPER, 0.0)))
-            ctx.report_progress(min(0.95, 0.05 + t / script.vla.timeout_s), f"VLA: {instruction} ({t:.0f} s)")
+            while end is None:
+                t = _now(port) - t0
+                end = rule.update(t, arm)
+                if end is not None:
+                    break
+                targets = policy.step(t, arm) or {}
+                await port.act(0.0, 0.0, 0.0, arm=targets)  # base forced to zero during the VLA
+                arm = port.arm_state()
+                max_grip = max(max_grip, float(arm.get(GRIPPER, 0.0)))
+                ctx.report_progress(min(0.95, 0.05 + t / vcfg.attempt_timeout_s),
+                                    f"VLA: {instruction} ({t:.0f} s, attempt {attempt})")
+            tries.append({"ended": end, "duration_s": round(_now(port) - t0, 2),
+                          "end_from_home_deg": round(rule.distance(arm), 1), "max_away_deg": round(rule.max_away, 1)})
+            if end == "home":
+                break
+        assert rule is not None
         gripper = float(arm.get(GRIPPER, 0.0))
-        out: dict[str, Any] = {"instruction": instruction, "ended": end, "duration_s": round(_now(port) - t0, 2),
+        out: dict[str, Any] = {"instruction": instruction, "ended": end, "attempts": len(tries), "tries": tries,
+                               "duration_s": round(_now(port) - t_start, 2),
                                "gripper": round(gripper, 1), "max_gripper": round(max_grip, 1),
                                "end_from_home_deg": round(rule.distance(arm), 1),
                                "max_away_deg": round(rule.max_away, 1),
                                "policy": getattr(policy, "name", "?"), "mock": bool(getattr(policy, "mock", False)),
                                "physical_evidence": not getattr(policy, "mock", False)}
         if end != "home":
-            raise SkillError(f"VLA did not finish ({end} after {out['duration_s']} s, {out['end_from_home_deg']} deg "
-                             f"from home at the end, gripper {gripper:.0f}): {instruction}")
+            raise SkillError(f"VLA did not finish ({len(tries)} attempts, {out['duration_s']} s, last ended "
+                             f"{out['end_from_home_deg']} deg from home, gripper {gripper:.0f}): {instruction}")
         if self.kind == "pick":
             out["holding"] = gripper > script.vla.gripper_empty_max
             if not out["holding"]:
@@ -171,6 +173,20 @@ class VlaSkill:
                                  f"during: {instruction}")
         ctx.report_progress(1.0, f"VLA done: {instruction}")
         return out
+
+    async def _to_home(self, port: Any, script: Any, keep_gripper: bool) -> None:
+        """Between VLA attempts: arm to the home pose (the backend step-limits every target). Gives up
+        silently after script.pose_timeout_s; the next attempt starts from wherever the arm is."""
+        cur = port.arm_state()
+        targets = {k: float(v) for k, v in script.poses["home"].items()}
+        if keep_gripper:
+            targets[GRIPPER] = cur.get(GRIPPER, targets.get(GRIPPER, 0.0))
+        t0, ok = _now(port), 0
+        while _now(port) - t0 <= script.pose_timeout_s and ok < 2:
+            await port.act(0.0, 0.0, 0.0, arm=targets)
+            arm = port.arm_state()
+            err = max((abs(arm[k] - targets[k]) for k in ARM_JOINT_KEYS if k in arm), default=0.0)
+            ok = ok + 1 if err <= script.pose_tol_deg else 0
 
     async def _release(self, ctx: SkillContext, port: Any, provider: Any, script: Any,
                        parameters: dict[str, Any]) -> dict[str, Any]:

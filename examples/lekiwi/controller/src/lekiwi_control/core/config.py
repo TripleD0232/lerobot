@@ -183,16 +183,15 @@ ARM_POSES: dict[str, dict[str, float]] = {
 
 
 class VlaRunConfig(BaseModel):
-    """When a VLA run is over (skills/vla.py VlaStopRule). PLACEHOLDERS until checked on real runs."""
+    """When a VLA run is over and when it is run again (skills/vla.py VlaStopRule, VlaSkill)."""
 
-    timeout_s: float = Field(45.0, gt=0)          # never back home -> failed
+    # Stop rule and retries of every VLA execution (pick / place), author's design 2026-12-07:
     min_run_s: float = Field(2.0, ge=0)           # the stop rule is not checked before this
-    leave_home_deg: float = Field(20.0, gt=0)     # arming: some joint must leave home by this much first
-    home_tol_deg: float = Field(15.0, gt=0)       # "at home": every joint within this (8 missed the real
-                                                  # policy's return home: 4/4 picks timed out, 2026-12-07)
-    still_deg_s: float = Field(4.0, gt=0)         # "still": every joint slower than this
-    still_s: float = Field(2.5, gt=0)             # still at home this long -> done
-    stuck_s: float = Field(6.0, gt=0)             # still AWAY from home this long -> failed (stuck)
+    still_s: float = Field(2.0, gt=0)             # done: no joint moved more than still_tol_deg over this long...
+    still_tol_deg: float = Field(1.5, gt=0)       # ...(servo noise allowance)...
+    home_tol_deg: float = Field(15.0, gt=0)       # ...and every joint within this of home
+    attempt_timeout_s: float = Field(15.0, gt=0)  # not done by then: near home -> done, else arm home + run again
+    max_attempts: int = Field(3, ge=1)            # VLA runs per pick / place, the first included
     gripper_empty_max: float = Field(4.0, ge=0)   # after pick: at or below = closed on nothing (rest 2.0; real cube 7.3-8.6)
     gripper_open_min: float = Field(40.0, ge=0)   # place: released if the gripper reached this during the run
 
