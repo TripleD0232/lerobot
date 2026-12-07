@@ -46,6 +46,8 @@ def parse() -> argparse.Namespace:
     ap.add_argument("--llm", choices=["fake", "openrouter"], help="cap_sort: override cap.llm.provider")
     ap.add_argument("--model", help="cap_sort: OpenRouter model id (cap.llm.model)")
     ap.add_argument("--replies", help="cap_sort with --llm fake: YAML list of scripted replies")
+    ap.add_argument("--detector", choices=["oracle", "service"], help="cap_sort: detect_obs source (cap.detector.source)")
+    ap.add_argument("--detector-url", help="cap_sort: detector service URL (cap.detector.url)")
     ap.add_argument("--step", action="store_true", help="step-by-step: answer Pass/Fail after every step")
     ap.add_argument("--video", help="write an mp4 (paraflex: overview camera, real: front camera)")
     ap.add_argument("--camera", help="camera for --video (default overview in paraflex, front on the real robot)")
@@ -95,6 +97,9 @@ async def main(a: argparse.Namespace) -> int:
                              ("fake_replies", str(Path(a.replies).resolve()) if a.replies else None)) if v}
     if llm:
         over["cap"] = {"llm": llm}
+    det = {k: v for k, v in (("source", a.detector), ("url", a.detector_url)) if v}
+    if det:
+        over.setdefault("cap", {})["detector"] = det
     if a.slots:
         over.setdefault("paths", {})["slots"] = a.slots
     if a.items:
