@@ -67,7 +67,9 @@ class RealMotionConfig(BaseModel):
     max_vx_m_s: float = Field(0.05, gt=0)
     max_vy_m_s: float = Field(0.05, gt=0)
     max_wz_deg_s: float = Field(20.0, gt=0)
-    max_obs_age_s: float = Field(0.3, gt=0)  # newer observation required for every command (else disarm)
+    # Newer observation required for every command (else disarm). Keep it <= real.odom_max_gap_s: a gap
+    # longer than that is not integrated into the odometry (2026-12-07: 0.3 s let a flaky link overshoot).
+    max_obs_age_s: float = Field(0.2, gt=0)
     # Gripper (dry run): `arm_gripper.pos` accepted only if enabled AND a range is set (clamp).
     gripper_enabled: bool = False
     gripper_range: tuple[float, float] | None = None  # (closed, open) in LeRobot 0-100 units
@@ -75,6 +77,15 @@ class RealMotionConfig(BaseModel):
     # limited to `arm_max_step_deg` away from the observed position per command (no jumps).
     arm_enabled: bool = False
     arm_max_step_deg: float = Field(15.0, gt=0)
+
+
+class OdomScale(BaseModel):
+    """Per-axis correction of the odometry integrated from the reported base velocities:
+    true motion = scale x reported motion. Measure with scripts/real_base_creep_test.py (tape / odometry)."""
+
+    x: float = Field(1.0, gt=0.5, lt=2.0)
+    y: float = Field(1.0, gt=0.5, lt=2.0)
+    theta: float = Field(1.0, gt=0.5, lt=2.0)
 
 
 class RealConfig(BaseModel):
@@ -91,6 +102,13 @@ class RealConfig(BaseModel):
     cameras: list[str] = Field(default_factory=lambda: ["front", "wrist"])
     stream: StreamConfig = Field(default_factory=StreamConfig)
     motion: RealMotionConfig = Field(default_factory=RealMotionConfig)
+    odom_scale: OdomScale = Field(default_factory=OdomScale)
+    # Odometry integrates the reported base velocities only across observation gaps up to this long; a longer
+    # gap while the base may be moving means lost motion, and the next command disarms (backends/real.py).
+    odom_max_gap_s: float = Field(0.2, gt=0)
+    # Arming is refused when the observation rate (2 s window) is below this: a second client on the
+    # host or a weak link (2026-12-07: 3 Hz) makes odometry unreliable. 0 disables the check.
+    min_obs_rate_hz: float = Field(25.0, ge=0)
 
 
 class ParaflexConfig(BaseModel):

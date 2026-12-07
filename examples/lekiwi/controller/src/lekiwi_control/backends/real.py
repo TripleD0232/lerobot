@@ -59,6 +59,8 @@ GRIPPER_KEY = "arm_gripper.pos"
 ARM_KEYS = ("arm_shoulder_pan.pos", "arm_shoulder_lift.pos", "arm_elbow_flex.pos",
             "arm_wrist_flex.pos", "arm_wrist_roll.pos", "arm_gripper.pos")  # LeRobot 0.7 LeKiwi (verified keys)
 FPS_WINDOW_S = 2.0
+HOST_WATCHDOG_S = 0.5  # lekiwi_host keeps executing the last base command this long
+MOVING_EPS = 1e-3      # |velocity| below this counts as standing still
 
 ClientFactory = Callable[[RealConfig], Any]
 
@@ -145,6 +147,10 @@ class RealLeKiwiBackend:
         self._arm_goal: dict[str, float] = {}     # last commanded arm joints (held by base commands)
         self._odom = Pose2(0.0, 0.0, 0.0)  # integrated in the poll thread (`base_odom`)
         self._odom_t: float | None = None
+        self._odom_vel: tuple[float, float, float] = (0.0, 0.0, 0.0)  # last reported base velocities
+        self._odom_gap: float | None = None    # untracked observation gap while armed and possibly moving
+        self._open_t: float | None = None      # when the current connection opened (rate check window)
+        self._move_cmd_t: float | None = None  # when the last non-zero base command was sent
         self._send_lock = threading.Lock()
 
     # ------------------------------------------------------------ lifecycle
@@ -163,6 +169,8 @@ class RealLeKiwiBackend:
                                     f"{self.cfg.port_zmq_observations} failed: {self.last_error}") from exc
             with self._mu:
                 self._client, self._open = client, True
+                self._open_t = self._clock()
+                self._odom_gap, self._move_cmd_t = None, None
                 self._obs, self._obs_t, self._cam_t = {}, None, {}
                 self._arrivals.clear()
                 self._last_fresh = False
@@ -225,15 +233,22 @@ class RealLeKiwiBackend:
             stop_evt.wait(max(0.0, period - (self._clock() - t0)))
 
     def _record(self, obs: dict[str, Any], now: float) -> None:
-        # Odometry from the reported base velocities, integrated at the observation rate (every new
-        # observation, not just when a consumer reads), published as `base_odom`. Gaps > 0.2 s are
-        # not integrated (unknown motion); the odometry is relative to the connect pose.
+        # Odometry from the reported base velocities x real.odom_scale, integrated at the observation rate
+        # (every new observation, not just when a consumer reads), published as `base_odom`. Gaps longer
+        # than real.odom_max_gap_s are not integrated (unknown motion); if the base may have been moving
+        # across such a gap while armed, the gap is flagged and the next command disarms (send_action).
+        # The odometry is relative to the connect pose.
         if all(k in obs for k in ("x.vel", "y.vel", "theta.vel")):
+            vel = (float(obs["x.vel"]), float(obs["y.vel"]), float(obs["theta.vel"]))
             dt = 0.0 if self._odom_t is None else now - self._odom_t
-            if 0.0 < dt <= 0.2:
-                self._odom = integrate(self._odom, float(obs["x.vel"]), float(obs["y.vel"]),
-                                       math.radians(float(obs["theta.vel"])), dt)
-            self._odom_t = now
+            if 0.0 < dt <= self.cfg.odom_max_gap_s:
+                sc = self.cfg.odom_scale
+                self._odom = integrate(self._odom, sc.x * vel[0], sc.y * vel[1], math.radians(sc.theta * vel[2]), dt)
+            elif dt > self.cfg.odom_max_gap_s and self.armed and self._maybe_moving(now - dt, vel):
+                self._odom_gap = dt
+                log.warning("real backend: %.2f s observation gap while the base may be moving: "
+                            "odometry lost motion", dt)
+            self._odom_t, self._odom_vel = now, vel
             obs["base_odom"] = {"x_m": self._odom.x, "y_m": self._odom.y, "yaw_rad": self._odom.yaw}
         with self._mu:
             self._obs, self._obs_t = obs, now
@@ -243,6 +258,15 @@ class RealLeKiwiBackend:
             self._arrivals.append(now)
             while self._arrivals and now - self._arrivals[0] > FPS_WINDOW_S:
                 self._arrivals.popleft()
+
+    def _maybe_moving(self, gap_start: float, vel: tuple[float, float, float]) -> bool:
+        """Could the base have moved during a gap that started at `gap_start`? Yes if it reported motion
+        just before or after the gap, or a non-zero command was sent recently enough for the host to
+        still be executing it when the gap started."""
+        if any(abs(v) > MOVING_EPS for v in (*self._odom_vel, *vel)):
+            return True
+        t = self._move_cmd_t
+        return t is not None and t >= gap_start - HOST_WATCHDOG_S - 0.1
 
     def _check_freshness(self) -> None:
         fresh = self.fresh
@@ -317,6 +341,7 @@ class RealLeKiwiBackend:
             "armed": self.armed,
             "motion_enabled": self.cfg.motion.enabled,
             "sent_commands": self.sent_commands,
+            "odom_gap_s": self._odom_gap,
             "note": "ARMED: base motion (arm held)" if self.armed else READ_ONLY_NOTE,
         }
 
@@ -343,6 +368,12 @@ class RealLeKiwiBackend:
         missing = [k for k in ARM_KEYS if k not in self._obs]
         if missing:
             return f"arm positions missing from the observation: {missing}"
+        rate_min = self.cfg.min_obs_rate_hz
+        if rate_min > 0 and self._open_t is not None and self._clock() - self._open_t >= FPS_WINDOW_S:
+            fps = self.fps()
+            if fps is None or fps < rate_min:
+                return (f"observation rate {fps} Hz < real.min_obs_rate_hz {rate_min}: another client on "
+                        "lekiwi_host (teleop, record, rollout, probe) or a weak link")
         return None
 
     def arm(self) -> None:
@@ -350,6 +381,7 @@ class RealLeKiwiBackend:
         if reason is not None:
             raise Conflict(f"cannot arm: {reason}")
         self.armed = True
+        self._odom_gap = None
         self._gripper_goal = None  # start by holding the observed gripper position
         self._arm_goal = {}        # and the observed arm joints
         log.warning("real backend ARMED: base motion enabled (limits %s)", self.cfg.motion.model_dump())
@@ -390,6 +422,7 @@ class RealLeKiwiBackend:
             return
         try:
             await asyncio.to_thread(self._send_blocking, self._hold_action(0.0, 0.0, 0.0))
+            self._move_cmd_t = None
         except Exception as exc:  # best effort; the host watchdog stops the base anyway
             log.warning("zero-velocity command failed: %s", exc)
 
@@ -434,6 +467,10 @@ class RealLeKiwiBackend:
         if age is None or age > m.max_obs_age_s:
             await self.disarm("stale observations")
             raise Conflict(f"observations stale ({age} s): disarmed")
+        gap = self._odom_gap
+        if gap is not None:
+            await self.disarm("odometry gap")
+            raise Conflict(f"{gap:.2f} s observation gap while moving: odometry lost motion; disarmed")
         if new_goal is not None:
             self._gripper_goal = new_goal
         if joints:
@@ -443,6 +480,8 @@ class RealLeKiwiBackend:
             self._arm_goal = {**self._arm_goal, **{k: max(float(obs[k]) - step, min(float(obs[k]) + step, v))
                                                    for k, v in joints.items() if k in obs}}
         await asyncio.to_thread(self._send_blocking, self._hold_action(vx, vy, wz))
+        # the host executes the newest command: a zero command ends "possibly moving" from our side
+        self._move_cmd_t = self._clock() if max(abs(vx), abs(vy), abs(wz)) > MOVING_EPS else None
 
     async def stop(self) -> None:
         """Read-only (never sent anything): no-op, the host watchdog keeps the base stopped.

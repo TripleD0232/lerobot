@@ -51,11 +51,15 @@ real:
     max_vx_m_s: 0.05       # creep limits (PLACEHOLDERS; scripts/real_base_creep_test.py)
     max_vy_m_s: 0.05
     max_wz_deg_s: 20.0
-    max_obs_age_s: 0.3
+    max_obs_age_s: 0.2     # <= odom_max_gap_s: longer gaps are not integrated into the odometry
     gripper_enabled: false # dry run: gripper only, clamped to gripper_range
     gripper_range: null    # e.g. [2, 60]
     arm_enabled: false     # VLA runs / arm poses: every arm joint (step-limited)
     arm_max_step_deg: 15.0
+  # true motion = scale x reported motion, per axis (scripts/real_base_creep_test.py prints the values to set)
+  odom_scale: {x: 1.0, y: 1.0, theta: 1.0}
+  odom_max_gap_s: 0.2      # a longer observation gap while moving = lost motion: the next command disarms
+  min_obs_rate_hz: 25      # arming refused below this (second client on the host, weak Wi-Fi)
 
 # Simulation: the teammate's MuJoCo port of the ParaFlex LeKiwi scene (../paraflex_sim).
 # Needs: mujoco, opencv-python(-headless), the scene assets (git lfs pull, see its README).

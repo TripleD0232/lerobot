@@ -86,8 +86,9 @@ def test_connect_observe_disconnect_sends_nothing(rc: TestClient, factory: FakeF
     snap = rc.get("/api/status").json()["robot"]
     assert snap["backend"] == "real" and snap["connected"] is True and snap["note"].startswith("READ-ONLY")
     assert set(state) == {"backend", "connected", "fresh", "age_s", "fps", "joints", "base_vel", "cameras", "note",
-                          "armed", "motion_enabled", "sent_commands"}
+                          "armed", "motion_enabled", "sent_commands", "odom_gap_s"}
     assert state["fresh"] is True and 0 <= state["age_s"] < 0.3
+    assert state["odom_gap_s"] is None
     assert set(state["joints"]) == {"arm_shoulder_pan.pos", "arm_shoulder_lift.pos", "arm_elbow_flex.pos",
                                     "arm_wrist_flex.pos", "arm_wrist_roll.pos", "arm_gripper.pos"}
     assert state["base_vel"] == {"x.vel": 0.0, "y.vel": 0.0, "theta.vel": 0.0}

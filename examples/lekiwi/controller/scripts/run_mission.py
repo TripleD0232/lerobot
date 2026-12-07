@@ -104,8 +104,16 @@ async def main(a: argparse.Namespace) -> int:
                     if rt.robot_state()["connected"]:
                         break
                     await asyncio.sleep(0.1)
+                await asyncio.sleep(2.2)  # one observation-rate window (backends/real.py FPS_WINDOW_S)
+                st = rt.robot_state()
+                print(f"link: {st.get('fps')} Hz observations, newest {st.get('age_s')} s old "
+                      f"(arming needs >= {rt.config.real.min_obs_rate_hz} Hz)")
                 if not a.arm:
                     print("real robot connected READ-ONLY; add --arm to run a mission (it moves the robot)")
+                    return 2
+                reason = rt.observed_backend("real").arm_reason()
+                if reason:
+                    print(f"cannot arm: {reason}")
                     return 2
                 if not a.yes:
                     ans = await asyncio.to_thread(input, "The robot will MOVE. Clear the area, hand on the stop. Type ARM: ")
