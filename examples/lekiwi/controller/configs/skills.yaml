@@ -19,6 +19,7 @@ skills:
       properties:
         seat: {type: string}
         refine_deg: {type: number, minimum: 0, maximum: 30}
+        via_m: {type: number, minimum: 0, maximum: 0.5}   # first back out to this radius (direct route)
     implementations: [mock, classical]
     default_implementation: classical
     handlers: {classical: "lekiwi_control.skills.circle:go_to_slot_classical"}

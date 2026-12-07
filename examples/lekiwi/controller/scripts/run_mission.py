@@ -7,6 +7,9 @@
     # real robot: dry run (gripper open/close instead of the VLA), seats of configs/slots_test.yaml
     python scripts/run_mission.py --env real --mission dry_centre --slots configs/slots_test.yaml --arm
 
+    # contest route (clockwise, no return to the centre, 8 min); dry_contest = same route without the VLA
+    python scripts/run_mission.py --env paraflex --mission contest --slots configs/slots_contest.yaml
+
 Real robot: needs configs/local.yaml (real.remote_ip, real.motion.enabled: true, and for the dry run
 real.motion.gripper_enabled + gripper_range; for VLA runs real.motion.arm_enabled), lekiwi_host running
 on the Pi, and `--arm` (asks you to type ARM). Ctrl+C stops the base and disarms.
@@ -33,7 +36,7 @@ from lekiwi_control.core.runtime import Runtime  # noqa: E402
 def parse() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--env", choices=["paraflex", "real", "dummy"], default="paraflex")
-    ap.add_argument("--mission", required=True, choices=["dry_centre", "dry_direct", "scripted_centre", "scripted_direct"])
+    ap.add_argument("--mission", required=True, choices=["dry_centre", "dry_direct", "dry_contest", "scripted_centre", "scripted_direct", "contest"])
     ap.add_argument("--config", default=str(ROOT / "configs" / "default.yaml"))
     ap.add_argument("--slots", help="seat table (default paths.slots, configs/slots.yaml)")
     ap.add_argument("--items", help="comma-separated item seats in order (default script.order / the seat table)")

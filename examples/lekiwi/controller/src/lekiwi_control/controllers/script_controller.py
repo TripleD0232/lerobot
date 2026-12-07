@@ -4,6 +4,8 @@ at a time through the executor queue (every step logged, stoppable, Pass/Fail in
 Missions (configs/missions.yaml):
 - `scripted_centre` / `scripted_direct`: per item, go to its seat -> arm home -> VLA pick ->
   arm carry -> (centre) -> go to its container -> arm home -> VLA place -> arm carry -> (centre).
+  direct: every go_to_slot first backs out along its arrival line to circle.via_radius_m (`back_out`),
+  so the robot never drives along the ring past a container (mission `contest`: slots_contest.yaml).
   Failed picks are retried after backing out, failed places are retried, and a place that keeps
   failing ends with the gripper opened where it is (`place(release=true)`). Ends at the centre.
 - `dry_centre` / `dry_direct`: the same route, but at every seat only `gripper(cycle)`: no VLA,
@@ -279,8 +281,10 @@ class ScriptController:
 
     async def _go(self, seat: str, why: str) -> QueueItem:
         refine = float(self.cfg.slot_refine_deg or 0.0)
-        return await self._step("GO_TO_SLOT", "go_to_slot", {"seat": seat, **({"refine_deg": refine} if refine else {})},
-                                why)
+        params: dict[str, Any] = {"seat": seat, **({"refine_deg": refine} if refine else {})}
+        if self.cfg.script_variant == "direct":  # never drive along the ring past a container: back out first
+            params["via_m"] = self.circle.via_radius_m
+        return await self._step("GO_TO_SLOT", "go_to_slot", params, why)
 
     def _skip(self, o: Item, why: str) -> None:
         o.skips += 1

@@ -86,6 +86,34 @@ async def drive_straight(port: MotionPort, distance: float, speed: float) -> Per
             t0 = p.t
 
 
+async def back_out(port: MotionPort, cfg: CircleConfig, radius: float) -> dict[str, Any]:
+    """Direct route, between seats: get within `radius` of the centre without driving along the ring.
+
+    Driving from one seat's standoff straight to the next seat brushes the container in between
+    (sim 2026-12-07: the robot snagged and turned 22-54 deg). Instead back straight along the line just
+    driven in on (camera rule: known free space) until the robot is `radius` from the centre; the next
+    reach_seat then approaches almost radially. If that line does not pass within `radius` (or the robot
+    faces the centre), finish by facing the centre and driving forward."""
+    p = port.latest()
+    r0 = math.hypot(p.odom.x, p.odom.y)
+    how = "none"
+    if r0 > radius + cfg.centre_tol_m:
+        c, s = math.cos(p.odom.yaw), math.sin(p.odom.yaw)
+        along = p.odom.x * c + p.odom.y * s          # > 0: the centre is behind the robot
+        lateral = -p.odom.x * s + p.odom.y * c
+        if along > 0:
+            back = along - math.sqrt(max(0.0, radius * radius - lateral * lateral))
+            if back > 0.005:
+                how = "retrace"
+                p = await drive_straight(port, -back, cfg.max_speed_m_s)
+        r = math.hypot(p.odom.x, p.odom.y)
+        if r > radius + cfg.centre_tol_m:
+            how = "retrace+face" if how == "retrace" else "face_and_drive"
+            p = await turn_to(port, math.atan2(-p.odom.y, -p.odom.x), cfg)
+            p = await drive_straight(port, r - radius, cfg.max_speed_m_s)
+    return {"from_m": round(r0, 3), "radius_m": round(math.hypot(p.odom.x, p.odom.y), 3), "how": how}
+
+
 async def return_to_centre(port: MotionPort, cfg: CircleConfig, face_yaw: float | None = None,
                            mode: str = "forward") -> dict[str, Any]:
     """Back to the odometry origin, then optionally face `face_yaw`.

@@ -24,3 +24,15 @@ missions:
     description: Same as scripted_centre but drives straight from item to container to the next item (back to the centre only to retry and at the end).
     controller: script
     settings: {script_variant: direct}
+
+  - id: contest
+    name: Contest - clockwise, no return to the centre, 8 minutes
+    description: The demo run (team decision 2026-12-07). scripted_direct over the seat table's items in table order (configs/slots_contest.yaml lists them clockwise), item -> its container -> next item, back to the centre only to retry and at the end. Time limit 8 min of the 10-min demo slot. Use with --slots configs/slots_contest.yaml.
+    controller: script
+    settings: {script_variant: direct, time_limit_s: 480}
+
+  - id: dry_contest
+    name: Dry run of the contest route
+    description: The contest route (slots_contest.yaml, direct, clockwise) with gripper open/close instead of the VLA. Mobility check of the layout before VLA runs.
+    controller: script
+    settings: {script_dry: true, script_variant: direct, time_limit_s: 480}

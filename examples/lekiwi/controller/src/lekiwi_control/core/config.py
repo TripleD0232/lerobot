@@ -159,6 +159,7 @@ class CircleConfig(BaseModel):
     back_speed_m_s: float = Field(0.03, gt=0)      # backing up to a seat standoff
     scan_settle_s: float = Field(0.3, ge=0)        # wait before reading detections (slot refine)
     centre_tol_m: float = Field(0.03, gt=0)
+    via_radius_m: float = Field(0.12, ge=0)        # direct route: back out to this radius before the next seat
     k_lin: float = Field(1.0, gt=0)
     return_timeout_s: float = Field(40.0, gt=0)
     keep_in_radius_m: float = Field(0.6, gt=0)     # odometry circle around the start pose (PLACEHOLDER)

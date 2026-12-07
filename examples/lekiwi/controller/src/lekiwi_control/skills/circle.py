@@ -8,7 +8,7 @@ import math
 from typing import Any
 
 from ..core.registry import SkillSpec
-from ..navigation.motion import NavError, return_to_centre
+from ..navigation.motion import NavError, back_out, return_to_centre
 from ..navigation.slots import reach_seat
 from . import SkillSettings
 from .base import SkillContext, SkillError
@@ -36,8 +36,12 @@ class MotionSkill:
                 seat = self.slots.seat(parameters["seat"])
                 if seat is None:
                     raise SkillError(f"unknown seat {parameters['seat']!r} (configs/slots.yaml)")
+                via = parameters.get("via_m")
+                backed = None if via is None else await back_out(port, cfg, float(via))
                 out = await reach_seat(port, seat, self.slots.standoff(seat), cfg,
                                        float(parameters.get("refine_deg") or 0.0))
+                if backed is not None:
+                    out["back_out"] = backed
             else:
                 face = parameters.get("face_heading_deg")
                 out = await return_to_centre(port, cfg, None if face is None else math.radians(face),

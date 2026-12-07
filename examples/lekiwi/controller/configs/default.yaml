@@ -78,6 +78,7 @@ circle:
   scan_wz_deg_s: 30.0
   seat_yaw_tol_deg: 1.0
   max_speed_m_s: 0.08
+  via_radius_m: 0.12       # direct route: back out to this radius before driving to the next seat
   keep_in_radius_m: 0.6    # odometry fence around the start spot
   control_hz: 10
   detector: null           # "module:factory" of the detector (dashboard overlay only)
