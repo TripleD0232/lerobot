@@ -28,6 +28,7 @@ from ..core.config import TaskConfig
 from ..core.errors import Conflict, InvalidInput
 from ..core.events import EventBus
 from ..core.executor import AutoVerifier, Executor
+from ..core.registry import Condition
 from ..core.rollouts import RolloutLog
 from ..core.schemas import MissionState, QueueItem, TaskMissionSpec, Verification, utcnow
 
@@ -317,8 +318,10 @@ class ScriptController:
                 pk = await self._step("PICK", "pick", {"item_id": o.id, "category": o.category},
                                       f"VLA: {self._instr('pick', o.category)}; attempt {attempt}")
                 self._log("pick", o, pk, attempt)
-                await self._arm("carry", "hold", f"{o.label}: wrist up, keep the gripper as it is")
+                await self._arm("carry", "close", f"{o.label}: carry pose, gripper fully closed (items slipped)")
                 if pk.status == "SUCCEEDED" or ign:
+                    if pk.status != "SUCCEEDED":  # demo: act as if picked, so the place step is not refused
+                        self.executor.world.apply_effects(self.s.environment, [Condition(kind="holding", value=o.id)], {})
                     picked = True
                     break
             await self._ret(f"{o.label}: pick attempt {attempt} failed; back out before retrying")
@@ -339,7 +342,7 @@ class ScriptController:
             if g.status != "SUCCEEDED" and not ign:
                 await self._ret(f"could not reach the {seat.label}: back to the centre")
                 continue
-            await self._arm("home", "hold", f"at the {seat.label}: arm to home (keep the grip) for the place demo")
+            await self._arm("home", "close", f"at the {seat.label}: arm to home, gripper closed, for the place demo")
             self.stats["place_attempts"] += 1
             pl = await self._step("PLACE", "place", {"item_id": o.id, "station": o.category},
                                   f"VLA: {self._instr('place', o.category)}; attempt {attempt}")

@@ -38,7 +38,7 @@ def test_rule_timeout_near_home_is_done_far_is_timeout() -> None:
     cfg = VlaRunConfig()
     moving = [VlaStopRule(cfg, HOME), VlaStopRule(cfg, HOME)]
     near, far = None, None
-    for i in range(200):
+    for i in range(int(cfg.attempt_timeout_s * 10) + 10):
         t = i / 10
         wobble = 5.0 * (1 if i % 2 else -1)   # never still
         near = near or moving[0].update(t, {**HOME, ELBOW: HOME[ELBOW] + wobble})

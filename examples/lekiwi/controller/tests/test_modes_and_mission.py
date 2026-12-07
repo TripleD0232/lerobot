@@ -114,7 +114,7 @@ def test_scripted_centre_dev_mode(sc: TestClient) -> None:
         ("go_to_slot", {"seat": "screw_1"}),
         ("arm_pose", {"pose": "home", "gripper": "pose"}),
         ("pick", {"item_id": "screw_1", "category": "screws"}),
-        ("arm_pose", {"pose": "carry", "gripper": "hold"}),
+        ("arm_pose", {"pose": "carry", "gripper": "close"}),
         ("return_to_centre", {"mode": "forward"}),
     ]
     assert ("go_to_slot", {"seat": "green_box"}) in steps and ("go_to_slot", {"seat": "white_bin"}) in steps
