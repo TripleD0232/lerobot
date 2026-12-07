@@ -45,6 +45,7 @@ def main() -> None:
     ap.add_argument("--frames", default=str(ROOT / "outputs" / "frames"))
     ap.add_argument("--det", default=str(ROOT / "outputs" / "det"))
     ap.add_argument("--iou", type=float, default=0.3)
+    ap.add_argument("--xnms", type=float, default=0.0, help="cross-label suppression IoU (0: off)")
     ap.add_argument("--thr", type=float, nargs="+", default=[0.1, 0.2, 0.3, 0.4, 0.5])
     a = ap.parse_args()
     frames, det = Path(a.frames), Path(a.det)
@@ -59,13 +60,22 @@ def main() -> None:
         for thr in a.thr:
             found: dict[str, list[int]] = {}
             fp = 0
+            located = 0   # ground-truth boxes hit by a detection of ANY label (localisation only)
             b_err, d_err = [], []
             for name, objs in truth.items():
                 dets = [d for d in rec["frames"].get(name, {}).get("dets", []) if d["conf"] >= thr]
+                if a.xnms:   # across labels: where boxes overlap, keep only the most confident label
+                    keep: list[dict] = []
+                    for d in sorted(dets, key=lambda d: -d["conf"]):
+                        if all(iou(d["box"], k["box"]) < a.xnms for k in keep):
+                            keep.append(d)
+                    dets = keep
                 used = set()
                 for o in objs:
                     if not o["box"]:
                         continue
+                    if any(iou(d["box"], o["box"]) >= a.iou or centre_in(d["box"], o["box"]) for d in dets):
+                        located += 1
                     hit = None
                     for i, d in enumerate(dets):
                         if i in used or d["label"] != o["label"]:
@@ -88,7 +98,7 @@ def main() -> None:
             hit = sum(v[0] for v in found.values())
             per = ", ".join(f"{k} {v[0]}/{v[1]}" for k, v in sorted(found.items()))
             med = (lambda xs: f"{statistics.median(xs):.3f}" if xs else "-")
-            print(f"  thr {thr:.2f}: recall {hit}/{tot}  false pos/frame {fp / n_frames:.1f}  "
+            print(f"  thr {thr:.2f}: recall {hit}/{tot} (any label: {located})  false pos/frame {fp / n_frames:.1f}  "
                   f"|bearing err| med {med(b_err)} deg  |dist err| med {med(d_err)} m (max "
                   f"{max(d_err) if d_err else 0:.3f})\n      {per}")
 

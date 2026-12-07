@@ -73,14 +73,22 @@ def run_hf(kind: str, model_id: str, images: list, labels: list[str], thr: float
                 res = model(**inp)
                 # OWLv2 pads the image to a square: boxes are relative to the padded side
                 side = max(w, h)
-                post = proc.post_process_object_detection(res, threshold=thr, target_sizes=torch.tensor([[side, side]]).to(dev))[0]
+                pp = getattr(proc, "post_process_object_detection", None) or proc.post_process_grounded_object_detection
+                post = pp(outputs=res, threshold=thr, target_sizes=torch.tensor([[side, side]]).to(dev))[0]  # transformers 4 / 5
                 names = [labels[int(i)] for i in post["labels"]]
             else:
-                inp = proc(images=img, text=". ".join(labels) + ".", return_tensors="pt").to(dev)
-                res = model(**inp)
-                post = proc.post_process_grounded_object_detection(
-                    res, inp.input_ids, threshold=thr, text_threshold=thr, target_sizes=[(h, w)])[0]
-                names = [str(x) for x in post.get("text_labels", post["labels"])]
+                # one pass per label: with all labels in one prompt, Grounding DINO merges neighbouring
+                # phrases into labels like "blue box green box white bin"
+                boxes, scores, names = [], [], []
+                for lab in labels:
+                    inp = proc(images=img, text=f"{lab}.", return_tensors="pt").to(dev)
+                    res = model(**inp)
+                    p = proc.post_process_grounded_object_detection(
+                        res, inp.input_ids, threshold=thr, text_threshold=thr, target_sizes=[(h, w)])[0]
+                    boxes += p["boxes"].tolist()
+                    scores += p["scores"].tolist()
+                    names += [lab] * len(p["scores"])
+                post = {"boxes": torch.tensor(boxes).reshape(-1, 4), "scores": torch.tensor(scores)}
         if dev == "cuda":
             torch.cuda.synchronize()
         ms = 1000 * (time.perf_counter() - t)
