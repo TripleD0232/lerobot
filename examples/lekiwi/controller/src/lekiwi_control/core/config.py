@@ -191,7 +191,7 @@ class VlaRunConfig(BaseModel):
     still_s: float = Field(2.5, gt=0)             # still at home this long -> done
     stuck_s: float = Field(6.0, gt=0)             # still AWAY from home this long -> failed (stuck)
     gripper_empty_max: float = Field(4.0, ge=0)   # after pick: at or below = closed on nothing (rest 2.0; real cube 7.3-8.6)
-    gripper_open_min: float = Field(40.0, ge=0)   # after place: at or above = released
+    gripper_open_min: float = Field(40.0, ge=0)   # place: released if the gripper reached this during the run
 
 
 class MockVlaConfig(BaseModel):

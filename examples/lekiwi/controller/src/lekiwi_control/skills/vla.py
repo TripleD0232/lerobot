@@ -23,7 +23,6 @@ The policy comes from `SkillSettings.vla` (a provider with `make(kind, instructi
 from __future__ import annotations
 
 import asyncio
-
 from typing import Any
 
 from ..core.registry import SkillSpec
@@ -137,6 +136,7 @@ class VlaSkill:
         t0 = _now(port)
         end = None
         arm = port.arm_state()
+        max_grip = float(arm.get(GRIPPER, 0.0))
         while end is None:
             t = _now(port) - t0
             end = rule.update(t, arm)
@@ -145,10 +145,12 @@ class VlaSkill:
             targets = policy.step(t, arm) or {}
             await port.act(0.0, 0.0, 0.0, arm=targets)  # base forced to zero during the VLA
             arm = port.arm_state()
+            max_grip = max(max_grip, float(arm.get(GRIPPER, 0.0)))
             ctx.report_progress(min(0.95, 0.05 + t / script.vla.timeout_s), f"VLA: {instruction} ({t:.0f} s)")
         gripper = float(arm.get(GRIPPER, 0.0))
         out: dict[str, Any] = {"instruction": instruction, "ended": end, "duration_s": round(_now(port) - t0, 2),
-                               "gripper": round(gripper, 1), "max_away_deg": round(rule.max_away, 1),
+                               "gripper": round(gripper, 1), "max_gripper": round(max_grip, 1),
+                               "max_away_deg": round(rule.max_away, 1),
                                "policy": getattr(policy, "name", "?"), "mock": bool(getattr(policy, "mock", False)),
                                "physical_evidence": not getattr(policy, "mock", False)}
         if end != "home":
@@ -159,10 +161,12 @@ class VlaSkill:
                 raise SkillError(f"gripper closed on nothing ({gripper:.0f} <= {script.vla.gripper_empty_max:.0f}): "
                                  f"{instruction} missed")
         else:
-            out["released"] = gripper >= script.vla.gripper_open_min
+            # Released = the gripper OPENED during the run: the demos (real robot 2026-12-07) open over the
+            # container, then close the gripper again on the way back to home, so the final value is ~2.
+            out["released"] = max_grip >= script.vla.gripper_open_min
             if not out["released"]:
-                raise SkillError(f"gripper still closed ({gripper:.0f} < {script.vla.gripper_open_min:.0f}) after: "
-                                 f"{instruction}")
+                raise SkillError(f"gripper never opened (max {max_grip:.0f} < {script.vla.gripper_open_min:.0f}) "
+                                 f"during: {instruction}")
         ctx.report_progress(1.0, f"VLA done: {instruction}")
         return out
 
