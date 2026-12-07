@@ -337,7 +337,9 @@ class CapConfig(BaseModel):
     max_turns: int = Field(40, ge=1)
     history_turns: int = Field(4, ge=1)      # earlier turns kept in the chat (images only on the latest)
     turn_timeout_s: float = Field(150.0, gt=0)   # one program, wall clock
-    max_calls_per_turn: int = Field(30, ge=1)    # tool calls per program
+    max_calls_per_turn: int = Field(60, ge=1)    # tool calls per program (approach_and_* use up to ~30)
+    approach_blind_leg_m: float = Field(0.45, gt=0)   # approach_and_*: longest last leg driven blind
+    approach_search_step_deg: float = Field(40.0, gt=0, le=90)
     max_forward_m: float = Field(1.0, gt=0)      # move_forward() per call
     max_backward_m: float = Field(0.30, gt=0)
     max_rotate_deg: float = Field(180.0, gt=0, le=180)

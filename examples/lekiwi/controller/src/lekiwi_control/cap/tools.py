@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 
@@ -24,17 +25,152 @@ class ToolHost(Protocol):
     def call(self, name: str, **kwargs: Any) -> Any: ...
 
 
+@dataclass(frozen=True)
+class ApproachTask:
+    """What approach_and_pick / approach_and_place need: per category the exact VLA sentences and the
+    stopping distances (configs/categories.yaml, configs/slots.yaml), and the approach geometry."""
+
+    pick: dict[str, str]              # category -> pick sentence
+    place: dict[str, str]             # category -> place sentence
+    item_standoff: dict[str, float]   # category -> robot centre to item, m
+    container_standoff: float         # robot centre to container, m
+    blind_leg_m: float = 0.45         # longest last leg driven without looking (centre it from farther out)
+    centre_deg: float = 2.0           # re-centre while |bearing| is above this
+    search_step_deg: float = 40.0
+    backup_m: float = 0.15
+    max_forward_m: float = 1.0
+
+
 class LekiwiTools:
     """Tools of the LeKiwi sorting task. Units: metres, degrees; + angle = counter-clockwise (left)."""
 
-    NAMES = ("move_forward", "rotate", "detect_obs", "detect_obs_vlm", "ask_vision", "inference_vla", "get_pose",
-             "read_memory", "write_memory", "add_note")
+    NAMES = ("approach_and_pick", "approach_and_place", "move_forward", "rotate", "detect_obs", "detect_obs_vlm",
+             "ask_vision", "inference_vla", "get_pose", "read_memory", "write_memory", "add_note")
 
-    def __init__(self, host: ToolHost) -> None:
+    def __init__(self, host: ToolHost, task: ApproachTask | None = None) -> None:
         self._host = host
+        self._task = task
 
     def functions(self) -> dict[str, Callable[..., Any]]:
         return {n: getattr(self, n) for n in self.NAMES}
+
+    # ------------------------------------------------------------ pick / place
+    def approach_and_pick(self, category: str) -> dict:
+        """Find the nearest item of `category`, drive to it and grasp it with the VLA: the whole pick
+        in one call. USE THIS for every pick (not move_forward + inference_vla by hand).
+
+        Args:
+            category: {categories}.
+
+        What it does (with the tools below, so every step is checked and logged):
+            1. detect_obs(); if no such item is in view, rotate in {search_step_deg:.0f}-degree steps
+               (up to a full turn) until one is. Face the item's rough direction first to save time.
+            2. Drive to within {blind_leg_m} m of the stopping distance and rotate to centre it there
+               (the camera is blind closer than about {blind_m} m); back up when it is too close to be measured.
+            3. move_forward to the stopping distance without looking, then inference_vla(pick sentence).
+
+        Returns:
+            {{"ok": bool,              # the item is now held
+              "holding": bool,
+              "target": dict | None,   # the last detection of the item it went for
+              "refused": str | None,   # inference_vla refused (nothing grasped)
+              "error": str | None,     # not found / lost / blocked (keep-in boundary) / grasp missed
+              "log": [str]}}           # the steps taken
+            On failure the robot stays where it stopped. Calling it again is a retry (it re-detects).
+            Uses up to about 30 tool calls.
+        """
+        t = self._need_task()
+        if category not in t.pick:
+            raise ToolError(f"category must be one of {sorted(t.pick)}, not {category!r}")
+        held = (self.read_memory().get("holding") or {}).get("category")
+        if held is not None:
+            return {"ok": False, "holding": True, "target": None, "error": None, "log": [],
+                    "refused": f"already holding a {held} item: approach_and_place() first"}
+        return self._approach_and_run("item", category, t.pick[category], t.item_standoff[category])
+
+    def approach_and_place(self) -> dict:
+        """Find the container of the item you hold, drive to it and place the item with the VLA: the whole
+        place in one call. USE THIS for every place.
+
+        Same steps and result as approach_and_pick() (target = the container; ok = the item was let go),
+        with the container stopping distance. Face the container's rough direction (layout hints, or
+        where you saw it) first to save time. Returns ok False at once if nothing is held.
+        """
+        t = self._need_task()
+        held = (self.read_memory().get("holding") or {}).get("category")
+        if held is None:
+            return {"ok": False, "holding": False, "target": None, "refused": "nothing is held",
+                    "error": None, "log": []}
+        return self._approach_and_run("container", held, t.place[held], t.container_standoff)
+
+    def _need_task(self) -> ApproachTask:
+        if self._task is None:
+            raise ToolError("approach tools are not configured")
+        return self._task
+
+    def _nearest(self, kind: str, category: str) -> dict | None:
+        ds = [d for d in self.detect_obs() if d["kind"] == kind and d["category"] == category]
+        return min(ds, key=lambda d: abs(d["bearing_deg"])) if ds else None
+
+    def _approach_and_run(self, kind: str, category: str, sentence: str, standoff: float) -> dict:
+        t = self._task
+        assert t is not None
+        log: list[str] = []
+        what = f"{category} {kind}"
+
+        def fail(error: str, d: dict | None) -> dict:
+            log.append(f"FAILED: {error}")
+            return {"ok": False, "holding": bool(self.read_memory().get("holding")), "target": d,
+                    "refused": None, "error": error, "log": log}
+
+        d = self._nearest(kind, category)
+        turned = 0.0
+        while d is None and turned < 360.0 - 1e-6:
+            r = self.rotate(t.search_step_deg)
+            turned += t.search_step_deg
+            log.append(f"search: rotate {t.search_step_deg:+.0f}")
+            if not r.get("ok"):
+                return fail(f"rotate failed: {r.get('error')}", None)
+            d = self._nearest(kind, category)
+        if d is None:
+            return fail(f"no {what} seen in a full turn", None)
+        log.append(f"found {d['label']} at {d['bearing_deg']:+.1f} deg, {d['distance_m']} m")
+        last, backups = d, 0
+        for _ in range(10):
+            if d is None or d.get("warning") or d.get("distance_m") is None:
+                # lost (likely too close: blind zone) or distance doubtful (box cut off): back up, look again
+                if backups >= 3:
+                    return fail(f"lost the {what} (backed up {backups} times)", last)
+                r = self.move_forward(-t.backup_m)
+                backups += 1
+                log.append(f"back up {t.backup_m} m ({'lost' if d is None else d.get('warning') or 'no distance'})")
+                if not r.get("ok"):
+                    return fail(f"back-up failed: {r.get('error')}", last)
+            elif abs(d["bearing_deg"]) > t.centre_deg:
+                r = self.rotate(d["bearing_deg"])
+                log.append(f"centre: rotate {d['bearing_deg']:+.1f}")
+                if not r.get("ok"):
+                    return fail(f"rotate failed: {r.get('error')}", d)
+            elif d["distance_m"] - standoff > t.blind_leg_m + 0.03:
+                step = min(t.max_forward_m, d["distance_m"] - standoff - t.blind_leg_m + 0.03)
+                r = self.move_forward(step)
+                log.append(f"closer: forward {step:.2f} m")
+                if not r.get("ok"):
+                    return fail(f"move failed: {r.get('error')}", d)
+            else:
+                step = d["distance_m"] - standoff
+                r = self.move_forward(step)
+                log.append(f"last leg (blind): forward {step:.3f} m")
+                if not r.get("ok"):
+                    return fail(f"last leg failed: {r.get('error')}", d)
+                v = self.inference_vla(sentence)
+                log.append(f"inference_vla({sentence!r}): ok={v.get('ok')}")
+                return {"ok": bool(v.get("ok")), "holding": bool(v.get("holding")), "target": d,
+                        "refused": v.get("refused"), "error": v.get("error"), "log": log}
+            if d is not None:
+                last = d
+            d = self._nearest(kind, category)
+        return fail(f"could not line up with the {what}", last)
 
     # ------------------------------------------------------------------ motion
     def move_forward(self, distance_m: float) -> dict:

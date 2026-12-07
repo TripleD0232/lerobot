@@ -150,6 +150,37 @@ def test_cap_sorts_every_item_in_dummy(capc: TestClient, tmp_path: Path) -> None
     assert "Turn 1: your last program ran." in second_user and "Time left:" in second_user
 
 
+APPROACH_STEP = '''One item: pick and place it.
+CONTINUE
+```python
+p = read_memory()["progress"]
+cat = [c for c, n in p["total"].items() if p["placed"][c] < n][0]
+r = approach_and_pick(cat)
+print("pick", cat, r["ok"], r["error"], r["refused"])
+if r["ok"]:
+    r = approach_and_place()
+    print("place", r["ok"], r["error"], r["refused"])
+```'''
+
+
+def test_approach_tools_sort_every_item_in_dummy(capc: TestClient) -> None:
+    m = run(capc, [APPROACH_STEP] * 4, timeout=60)
+    d = m["details"]
+    assert m["state"] == "completed" and d["end_reason"] == "all_sorted", d
+    assert d["sorted"] == 2 and d["refusals"] == 0 and d["program_errors"] == 0 and d["turn"] == 2, d
+    cc = capc.app.state.runtime.cap_controller
+    assert [t["stdout"].split() for t in cc.transcript] == [
+        ["pick", "markers", "True", "None", "None", "place", "True", "None", "None"],
+        ["pick", "screws", "True", "None", "None", "place", "True", "None", "None"]]
+    # nothing held: place refuses at once; unknown category: ToolError (catchable)
+    out = run(capc, ['CONTINUE\n```python\nprint(approach_and_place()["refused"])\n'
+                     'try:\n    approach_and_pick("socks")\nexcept ToolError as e:\n    print("E", e)\n```'])
+    assert out["state"] in {"completed", "failed"}
+    cc = capc.app.state.runtime.cap_controller
+    assert cc.transcript[0]["stdout"].splitlines()[0] == "nothing is held"
+    assert cc.transcript[0]["stdout"].splitlines()[1].startswith("E category must be one of")
+
+
 def test_vla_guard_refuses(capc: TestClient) -> None:
     prog = '''CONTINUE
 ```python

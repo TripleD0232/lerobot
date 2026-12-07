@@ -103,4 +103,7 @@ def task_fill(slots: Any, categories: Any, cap: Any, time_limit_s: float, hfov_d
         "hfov_deg": round(hfov_deg),
         "max_calls_per_turn": cap.max_calls_per_turn,
         "turn_timeout_s": cap.turn_timeout_s,
+        "categories": " | ".join(f'"{c}"' for c in counts),
+        "blind_leg_m": cap.approach_blind_leg_m,
+        "search_step_deg": cap.approach_search_step_deg,
     }

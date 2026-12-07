@@ -29,7 +29,7 @@ from ..cap.llm import LlmClient, LlmError, parse_reply
 from ..cap.memory import CapMemory
 from ..cap.prompts import CapPrompts, format_observation, task_fill, vla_sentences
 from ..cap.sandbox import ProgramAborted, Sandbox
-from ..cap.tools import LekiwiTools, ToolError
+from ..cap.tools import ApproachTask, LekiwiTools, ToolError
 from ..cap.world import DummyCapWorld, oracle_detect
 from ..core.config import TaskConfig
 from ..core.errors import Conflict, InvalidInput
@@ -156,7 +156,13 @@ class CapController(ScriptController):
         self.memory = CapMemory(totals)
         self._sentences = vla_sentences(self.categories, totals)
         self._held, self._dets, self.turn, self.transcript = None, [], 0, []
-        self.sandbox = Sandbox(LekiwiTools(self).functions(), {"ToolError": ToolError})   # programs may catch it
+        approach = ApproachTask(
+            pick={c: s for s, (a, c) in self._sentences.items() if a == "pick"},
+            place={c: s for s, (a, c) in self._sentences.items() if a == "place"},
+            item_standoff={c: self.slots.standoff_by_category.get(c, self.slots.pick_standoff_m) for c in totals},
+            container_standoff=self.slots.place_standoff_m, blind_leg_m=cap.approach_blind_leg_m,
+            search_step_deg=cap.approach_search_step_deg, max_forward_m=cap.max_forward_m)
+        self.sandbox = Sandbox(LekiwiTools(self, approach).functions(), {"ToolError": ToolError})   # programs may catch it
         prompts = CapPrompts(self.root / cap.prompts_dir if not Path(cap.prompts_dir).is_absolute()
                              else Path(cap.prompts_dir), cap.task)
         cam = self.camera

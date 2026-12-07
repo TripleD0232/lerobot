@@ -87,6 +87,27 @@ python scripts/checks/check_config.py    # free: model, key, camera, prompt, det
 python scripts/checks/show_prompt.py     # free: the full prompt -> outputs/cap_prompt.md
 ```
 
+### Approach tools (2026-12-07)
+
+`approach_and_pick(category)` and `approach_and_place()` (cap/tools.py) do a whole pick or place:
+- **Search:** turn in 40° steps, up to a full turn.
+- **Centre:** from outside the blind zone. A box cut off at the image bottom makes it back up 0.15 m.
+- **Last leg:** at most 0.45 m, driven blind.
+- **VLA:** then the VLA call.
+
+They only call the public tools, so the VLA check, the keep-in boundary and the logs all still apply.
+The model chooses the order, where to face first, and how to recover.
+
+Sim results (paraflex, sim only, YOLO real-image v2 service):
+
+| Run | Sorted | Time |
+|---|---|---|
+| Scripted program | 6/6 | 379 s |
+| Gemini 2.5 Flash-Lite | 4/6 | 289 s (US$0.006) |
+
+Before these tools, Flash-Lite sorted 0/6. In the 4/6 run it then stopped early, because it only
+called the tools when `detect_obs()` already saw the item. The prompt now says not to do that.
+
 ### Detector service (2026-12-07)
 
 `detect_obs()` takes its boxes from `cap.detector.source`: `oracle` (sim / dummy ground truth, the
