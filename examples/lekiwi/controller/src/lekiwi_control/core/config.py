@@ -113,11 +113,12 @@ class ParaflexConfig(BaseModel):
     seed: int = 0
     start_yaw_deg: float = 0.0                    # robot heading at the centre (0 = facing the white bin seat)
     seat_noise_m: float = Field(0.0, ge=0)        # random placement error of every object (uniform disc)
-    # seat name (configs/slots.yaml) -> object id in the scene (assets of the final scene)
+    # seat name (configs/slots.yaml) -> object id in the scene. Seat names follow the teammate's task names
+    # (final_tool_phillips / _slotted / _cutter); which contest screwdriver is "big" / "small" is not assumed.
     objects: dict[str, str] = Field(default_factory=lambda: {
         "white_bin": "mesh_pen_cup", "green_box": "green_box", "blue_box": "blue_box",
-        "big_screwdriver": "phillips_screwdriver", "small_screwdriver": "slotted_screwdriver",
-        "box_cutter": "cutter", "blue_marker": "marker_blue", "red_marker": "marker_red",
+        "tool_phillips": "phillips_screwdriver", "tool_slotted": "slotted_screwdriver",
+        "tool_cutter": "cutter", "blue_marker": "marker_blue", "red_marker": "marker_red",
         "screw_1": "m5x40_screw_a", "screw_2": "m5x40_screw_b"})
     grasp_radius_m: float = Field(0.07, gt=0)    # mock VLA: object within this of the gripper point -> grasped
     place_radius_m: float = Field(0.12, gt=0)    # mock VLA: gripper point within this of the container -> in it

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lekiwi-control"
-version = "0.2.0"
+version = "0.2.1"
 description = "LeKiwi contest controller: scripted route over seats on a ring, VLA pick/place, dashboard + CLI (paraflex sim and real robot)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -22,7 +22,7 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=8", "httpx>=0.27", "anyio>=4"]
 # Environment `paraflex` (the teammate's MuJoCo scene in ../paraflex_sim); Pillow encodes JPEG frames.
-sim = ["mujoco>=3.1", "opencv-python-headless", "pillow"]
+sim = ["mujoco>=4", "opencv-python-headless", "pillow"]  # the scene uses MuJoCo 4 syntax
 
 [project.scripts]
 lekiwi-control = "lekiwi_control.__main__:main"

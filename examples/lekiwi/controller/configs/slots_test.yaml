@@ -23,9 +23,9 @@ seats:
   - {name: blue_marker,       kind: item, category: markers, label: blue marker,       heading_deg: 36,  distance_m: 0.49}
   - {name: red_marker,        kind: item, category: markers, label: red marker,        heading_deg: 72,  distance_m: 0.49}
   - {name: blue_box,          kind: home, home: blue_box,   heading_deg: 108, distance_m: 0.49}
-  - {name: big_screwdriver,   kind: item, category: tools,   label: big screwdriver,   heading_deg: 144, distance_m: 0.49}
-  - {name: small_screwdriver, kind: item, category: tools,   label: small screwdriver, heading_deg: 180, distance_m: 0.49}
-  - {name: box_cutter,        kind: item, category: tools,   label: box cutter,        heading_deg: 216, distance_m: 0.49}
+  - {name: tool_phillips,   kind: item, category: tools,   label: phillips screwdriver, heading_deg: 144, distance_m: 0.49}
+  - {name: tool_slotted, kind: item, category: tools,   label: slotted screwdriver, heading_deg: 180, distance_m: 0.49}
+  - {name: tool_cutter,        kind: item, category: tools,   label: box cutter,        heading_deg: 216, distance_m: 0.49}
   - {name: green_box,         kind: home, home: green_box,  heading_deg: 252, distance_m: 0.49}
   - {name: screw_1,           kind: item, category: screws,  label: screw,             heading_deg: 288, distance_m: 0.49}
   - {name: screw_2,           kind: item, category: screws,  label: screw,             heading_deg: 324, distance_m: 0.49}

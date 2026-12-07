@@ -22,6 +22,6 @@ Newest first. Status: **confirmed** (team) or *provisional* (implementation choi
 ## Open
 
 - Contest layout: ring (team answer) vs objects along the walls (arena note). Measure the seats on the contest table.
-- Which screwdriver is "big" / "small": the mapping to `phillips_screwdriver` / `slotted_screwdriver` (`paraflex.objects`) is an assumption.
+- Seat names follow the teammate's tasks (`tool_phillips`, `tool_slotted`, `tool_cutter`); which contest item is the "big" / "small" screwdriver is to confirm.
 - Real values to check: creep limits, odometry vs tape measure, VLA stop-rule timings on real episode ends, gripper reading when holding a screw.
 - SmolVLA checkpoint to use on contest day (default: the teammate's eval default `jjjff/smolvla_paraflex_unfrozen`).

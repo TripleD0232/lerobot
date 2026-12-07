@@ -20,7 +20,7 @@ CATS = CategoryMap.load(REPO / "configs" / "categories.yaml")
 def test_standoffs_per_category() -> None:
     t = SlotTable.load(REPO / "configs" / "slots.yaml", CATS)
     by = {s.name: t.standoff(s) for s in t.seats}
-    assert by["screw_1"] == 0.246 and by["blue_marker"] == 0.262 and by["box_cutter"] == 0.277
+    assert by["screw_1"] == 0.246 and by["blue_marker"] == 0.262 and by["tool_cutter"] == 0.277
     assert by["green_box"] == by["white_bin"] == by["blue_box"] == 0.35
     for s in t.seats:  # every seat leaves something to drive
         assert s.distance_m > t.standoff(s)

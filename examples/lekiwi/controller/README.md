@@ -20,7 +20,7 @@ cd ~/lerobot                                   # this repository
 git lfs pull --include "examples/lekiwi/paraflex_sim/assets/**"    # sim assets (see ../paraflex_sim/README.md)
 conda activate lerobot
 pip install -e examples/lekiwi/controller --no-deps     # fastapi, uvicorn, pydantic, pyyaml, numpy: already there
-pip install mujoco opencv-python-headless               # simulation only, if missing
+pip install 'mujoco>=4' opencv-python-headless         # simulation only: the scene needs MuJoCo 4
 cd examples/lekiwi/controller
 python -m pytest -q                                      # fast tests (no robot, no sim)
 MUJOCO_GL=egl python -m pytest -q -m slow                # + two missions in the paraflex sim (~2 min)
