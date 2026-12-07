@@ -43,7 +43,8 @@ def parse() -> argparse.Namespace:
     ap.add_argument("--policy", choices=["mock", "smolvla"], help="override script.policy")
     ap.add_argument("--step", action="store_true", help="step-by-step: answer Pass/Fail after every step")
     ap.add_argument("--video", help="write an mp4 (paraflex: overview camera, real: front camera)")
-    ap.add_argument("--camera", help="camera for --video (default overview in paraflex, front on the real robot)")
+    ap.add_argument("--camera", help="camera(s) for --video, comma-separated, e.g. front,wrist: one mp4 each "
+                                    "(<name>_<camera>.mp4); default overview in paraflex, front on the real robot")
     ap.add_argument("--arm", action="store_true", help="real robot: arm motion (asks for confirmation)")
     ap.add_argument("--time-limit", type=float, help="seconds; overrides the mission's time limit (e.g. to time a full run)")
     ap.add_argument("--yes", action="store_true", help="real robot: skip the typed confirmation (you are at the robot)")
@@ -51,10 +52,11 @@ def parse() -> argparse.Namespace:
 
 
 class Video:
-    def __init__(self, path: str, backend, camera: str, fps: float = 10.0) -> None:
+    def __init__(self, path: str, backend, camera: str, fps: float = 10.0, bgr: bool = False) -> None:
         import cv2  # noqa: PLC0415
 
         self.cv2, self.path, self.b, self.cam, self.period = cv2, path, backend, camera, 1.0 / fps
+        self.bgr = bgr  # real robot: the LeKiwi client decodes JPEGs with OpenCV, frames are already BGR
         self.w = None
         self.n = 0
         self.task: asyncio.Task | None = None
@@ -64,7 +66,7 @@ class Video:
         while True:
             fr = self.b.latest_frame(self.cam)
             if fr is not None:
-                img = cv2.cvtColor(fr[0], cv2.COLOR_RGB2BGR)
+                img = fr[0] if self.bgr else cv2.cvtColor(fr[0], cv2.COLOR_RGB2BGR)
                 if self.w is None:
                     Path(self.path).parent.mkdir(parents=True, exist_ok=True)
                     h, w = img.shape[:2]
@@ -93,7 +95,7 @@ async def main(a: argparse.Namespace) -> int:
     if a.policy:
         over.setdefault("script", {})["policy"] = a.policy
     rt = Runtime(load_config(a.config, overrides=over))
-    video = None
+    videos: list[Video] = []
     try:
         if a.env != "dummy":
             reason = rt.environment_reason(a.env)
@@ -127,9 +129,12 @@ async def main(a: argparse.Namespace) -> int:
                 rt.robot_arm()
             print(f"{a.env} ready in {time.time() - t:.1f} s")
         if a.video and a.env != "dummy":
-            cam = a.camera or ("overview" if a.env == "paraflex" else "front")
-            video = Video(a.video, rt.observed_backend(a.env), cam)
-            video.start()
+            cams = [c.strip() for c in (a.camera or ("overview" if a.env == "paraflex" else "front")).split(",")]
+            for cam in cams:
+                p = Path(a.video)
+                path = str(p.with_name(f"{p.stem}_{cam}{p.suffix or '.mp4'}")) if len(cams) > 1 else a.video
+                videos.append(Video(path, rt.observed_backend(a.env), cam, bgr=a.env == "real"))
+                videos[-1].start()
         if a.time_limit:
             rt.script_controller.missions[a.mission].settings["time_limit_s"] = a.time_limit
         rt.start_mission(a.mission, competition=not a.step)
@@ -161,8 +166,8 @@ async def main(a: argparse.Namespace) -> int:
         print("\nstopping")
         return 130
     finally:
-        if video is not None:
-            video.close()
+        for v in videos:
+            v.close()
         await rt.shutdown()  # stops the base, disarms, disconnects
 
 
