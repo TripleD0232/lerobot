@@ -150,11 +150,13 @@ class VlaSkill:
         gripper = float(arm.get(GRIPPER, 0.0))
         out: dict[str, Any] = {"instruction": instruction, "ended": end, "duration_s": round(_now(port) - t0, 2),
                                "gripper": round(gripper, 1), "max_gripper": round(max_grip, 1),
+                               "end_from_home_deg": round(rule.distance(arm), 1),
                                "max_away_deg": round(rule.max_away, 1),
                                "policy": getattr(policy, "name", "?"), "mock": bool(getattr(policy, "mock", False)),
                                "physical_evidence": not getattr(policy, "mock", False)}
         if end != "home":
-            raise SkillError(f"VLA did not finish ({end} after {out['duration_s']} s): {instruction}")
+            raise SkillError(f"VLA did not finish ({end} after {out['duration_s']} s, {out['end_from_home_deg']} deg "
+                             f"from home at the end, gripper {gripper:.0f}): {instruction}")
         if self.kind == "pick":
             out["holding"] = gripper > script.vla.gripper_empty_max
             if not out["holding"]:

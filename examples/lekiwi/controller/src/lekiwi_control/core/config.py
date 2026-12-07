@@ -187,8 +187,9 @@ class VlaRunConfig(BaseModel):
 
     timeout_s: float = Field(45.0, gt=0)          # never back home -> failed
     min_run_s: float = Field(2.0, ge=0)           # the stop rule is not checked before this
-    leave_home_deg: float = Field(15.0, gt=0)     # arming: some joint must leave home by this much first
-    home_tol_deg: float = Field(8.0, gt=0)        # "at home": every joint within this
+    leave_home_deg: float = Field(20.0, gt=0)     # arming: some joint must leave home by this much first
+    home_tol_deg: float = Field(15.0, gt=0)       # "at home": every joint within this (8 missed the real
+                                                  # policy's return home: 4/4 picks timed out, 2026-12-07)
     still_deg_s: float = Field(4.0, gt=0)         # "still": every joint slower than this
     still_s: float = Field(2.5, gt=0)             # still at home this long -> done
     stuck_s: float = Field(6.0, gt=0)             # still AWAY from home this long -> failed (stuck)
@@ -252,6 +253,7 @@ class TaskConfig(BaseModel):
     """Mission settings; a mission's `settings` (configs/missions.yaml) override these."""
 
     competition_mode: bool = True        # True: automatic verification; False: human Pass/Fail per step (dev)
+    ignore_failures: bool = False        # demo: one attempt per pick / place, carry on whatever the result
     max_skips: int = Field(1, ge=0)      # a skipped item is retried in this many later rounds
     time_limit_s: float = Field(600.0, gt=0)     # contest: 10 minutes
     script_dry: bool = False             # dry-run mobility test (gripper open/close instead of the VLA)

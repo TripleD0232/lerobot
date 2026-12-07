@@ -300,41 +300,43 @@ class ScriptController:
 
     async def _script_item(self, o: Item) -> None:
         script, direct = self.script, self.cfg.script_variant == "direct"
+        ign = self.cfg.ignore_failures  # demo run: one attempt each, always carry on to the container / next item
+        pick_retries, place_retries = (0, 0) if ign else (script.pick_retries, script.place_retries)
         self.stats["item"] = f"{o.id} ({o.label}, {o.category})"
         picked = False
-        for attempt in range(1, script.pick_retries + 2):
+        for attempt in range(1, pick_retries + 2):
             if attempt > 1:
                 if not self._retry_allowed():
                     break
                 self.stats["retries"] += 1
             g = await self._go(o.id, f"{o.label} ({o.category}): face its seat, drive to the pick distance; "
-                                     f"attempt {attempt}/{script.pick_retries + 1}")
-            if g.status == "SUCCEEDED":
+                                     f"attempt {attempt}/{pick_retries + 1}")
+            if g.status == "SUCCEEDED" or ign:
                 await self._arm("home", "pose", f"{o.label}: arm to home, where the pick demos start")
                 self.stats["pick_attempts"] += 1
                 pk = await self._step("PICK", "pick", {"item_id": o.id, "category": o.category},
                                       f"VLA: {self._instr('pick', o.category)}; attempt {attempt}")
                 self._log("pick", o, pk, attempt)
                 await self._arm("carry", "hold", f"{o.label}: wrist up, keep the gripper as it is")
-                if pk.status == "SUCCEEDED":
+                if pk.status == "SUCCEEDED" or ign:
                     picked = True
                     break
             await self._ret(f"{o.label}: pick attempt {attempt} failed; back out before retrying")
         if not picked:
-            self._skip(o, f"not picked after {script.pick_retries + 1} attempts")
+            self._skip(o, f"not picked after {pick_retries + 1} attempts")
             return
         o.status = "held"
         if not direct:
             await self._ret(f"holding the {o.label}: back to the centre")
         seat = self.slots.home_seat(o.category)
         placed = False
-        for attempt in range(1, script.place_retries + 2):
+        for attempt in range(1, place_retries + 2):
             if attempt > 1:
                 if not self._retry_allowed():
                     break
                 self.stats["retries"] += 1
             g = await self._go(seat.name, f"holding the {o.label}: go to the {seat.label}; attempt {attempt}")
-            if g.status != "SUCCEEDED":
+            if g.status != "SUCCEEDED" and not ign:
                 await self._ret(f"could not reach the {seat.label}: back to the centre")
                 continue
             await self._arm("home", "hold", f"at the {seat.label}: arm to home (keep the grip) for the place demo")
