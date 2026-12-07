@@ -34,6 +34,8 @@ The sim/dummy detector is an oracle (ground truth): a pass says nothing about a 
 | `rotate(angle_deg)` | `turn` skill: in place, relative | +-180 deg |
 | `get_pose()` | odometry pose | |
 | `detect_obs(camera="front")` | label, category, kind (item / container), bearing, distance, conf, box | front only for now; raises `ToolError` where there is no detector (real robot, until ours exists) |
+| `detect_obs_vlm(camera="front")` | same format as `detect_obs`, from a vision model (OpenRouter, `cap/vision.py`); front sightings also feed the VLA check | only when the agent calls it; `cap.vision.max_calls_per_run` (shared with `ask_vision`); `ToolError` offline / no frame |
+| `ask_vision(question, camera="front")` | short text answer about the front or wrist image | same limit; paid per call |
 | `inference_vla(sentence)` | one VLA pick or place, arm to home before and folded after | sentence must be one of the 6 of `configs/categories.yaml`; pick needs an empty gripper, place needs the held category's container; the last sighting of the target (from `detect_obs`, carried to the current pose by odometry, at most `cap.guard.max_track_m` driven / `max_track_deg` turned since) must be within `cap.guard` of bearing 0 and of the category's stopping distance (`configs/slots.yaml`). Otherwise refused, nothing moves. |
 | `read_memory()`, `write_memory(key, value)`, `add_note(text)` | memory | JSON values, size caps |
 

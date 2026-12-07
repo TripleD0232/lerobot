@@ -48,6 +48,9 @@ class CapController(ScriptController):
         self.llm_factory: Callable[[], LlmClient] | None = None
         self.world_factory: Callable[[str], Any] | None = None   # environment -> ground-truth world or None
         self.frame_source: Callable[[str], Any] | None = None    # camera -> RGB frame or None
+        self.vision_factory: Callable[[], Any] | None = None     # -> vision LlmClient or None
+        self.vision: Any = None
+        self._vision_calls = 0
         self.jpeg: Any = None                                    # encoder(frame, quality, max_width) -> bytes
         self.camera: CameraGeometry | None = None
         self._sightings: list[dict[str, Any]] = []   # detections in the odometry frame (inference_vla check)
@@ -84,6 +87,8 @@ class CapController(ScriptController):
             raise Conflict("no seat table with item seats (paths.slots)")
         try:
             self.llm = self.llm_factory()
+            self.vision = self.vision_factory() if self.vision_factory is not None and self.cap.vision.enabled else None
+            self._vision_calls = 0
         except (LlmError, OSError, ValueError) as exc:
             raise Conflict(f"CaP: no language model: {exc}") from exc
         self.s = self._session_factory()
@@ -137,7 +142,7 @@ class CapController(ScriptController):
         self.memory = CapMemory(totals)
         self._sentences = vla_sentences(self.categories, totals)
         self._held, self._dets, self.turn, self.transcript = None, [], 0, []
-        self.sandbox = Sandbox(LekiwiTools(self).functions())
+        self.sandbox = Sandbox(LekiwiTools(self).functions(), {"ToolError": ToolError})   # programs may catch it
         prompts = CapPrompts(self.root / cap.prompts_dir if not Path(cap.prompts_dir).is_absolute()
                              else Path(cap.prompts_dir), cap.task)
         cam = self.camera
@@ -171,7 +176,8 @@ class CapController(ScriptController):
                 await self._halt("CaP: language model error")
                 return
             self._check_running()
-            self.stats["cost_usd"] = getattr(self.llm, "total_cost", None)   # operator only; never in the prompt
+            costs = [c for c in (getattr(self.llm, "total_cost", None), getattr(self.vision, "total_cost", None)) if c is not None]
+            self.stats["cost_usd"] = round(sum(costs), 6) if costs else None   # operator only; never in the prompt
             reply = parse_reply(reply_text)
             history += [_text_only(user), {"role": "assistant", "content": reply_text}]
             entry: dict[str, Any] = {"turn": turn, "reply": reply_text, "decision": reply.decision,
@@ -316,6 +322,10 @@ class CapController(ScriptController):
             if kw.get("camera", "front") != "front":
                 raise ToolError("only camera='front' has detections for now")
             return self._detect()
+        if name == "detect_obs_vlm":
+            return await self._vlm_detect(str(kw.get("camera", "front")))
+        if name == "ask_vision":
+            return await self._ask_vision(str(kw.get("question", "")), str(kw.get("camera", "front")))
         if name == "move_forward":
             return await self._move(_number(kw["distance_m"], "distance_m"))
         if name == "rotate":
@@ -428,6 +438,62 @@ class CapController(ScriptController):
                 self.world.place(best.get("_gt") or "")
         self._rollout("place", item_id, category, r)
         return {"ok": ok, "refused": None, "holding": self._held is not None, "error": None if ok else _err(r)}
+
+    # ---------------------------------------------------------------- vision
+    def _vision_jpeg(self, camera: str) -> bytes:
+        if camera not in ("front", "wrist"):
+            raise ToolError("camera must be 'front' or 'wrist'")
+        if self.vision is None:
+            raise ToolError("no vision model configured (cap.vision / cap.llm)")
+        if self._vision_calls >= self.cap.vision.max_calls_per_run:
+            raise ToolError(f"vision call limit reached ({self.cap.vision.max_calls_per_run} per run): use detect_obs()")
+        frame = self.frame_source(camera) if self.frame_source is not None else None
+        if frame is None or self.jpeg is None:
+            raise ToolError(f"no {camera} camera image in this environment")
+        self._vision_calls += 1
+        self.stats["vision_calls"] = self._vision_calls
+        return self.jpeg(frame, 90, self.cap.vision.image_max_width)
+
+    async def _vlm_detect(self, camera: str) -> list[dict[str, Any]]:
+        from ..cap.geometry import estimate  # noqa: PLC0415
+        from ..cap.llm import LlmError  # noqa: PLC0415
+        from ..cap.vision import vlm_detect  # noqa: PLC0415
+
+        jpeg = self._vision_jpeg(camera)
+        info: dict[str, tuple[str, str]] = {}
+        for s in self.slots.seats:
+            info.setdefault(s.label, (s.category, "container" if s.kind == "home" else "item"))
+        try:
+            raw = await asyncio.to_thread(vlm_detect, self.vision, jpeg, list(info))
+        except LlmError as exc:
+            raise ToolError(f"vision model failed: {exc}") from exc
+        out = []
+        for d in raw:
+            category, kind = info[d["label"]]
+            rec = {"label": d["label"], "category": category, "kind": kind, "bearing_deg": None, "distance_m": None,
+                   "conf": d["conf"], "box": d["box"], "warning": None}
+            if camera == "front" and self.camera is not None:
+                r = (self.cap.oracle.container_size if kind == "container"
+                     else self.cap.oracle.size_by_category.get(category, (0.01, 0.02)))[0]
+                e = estimate(tuple(d["box"]), self.camera, (2 * r, 2 * r))
+                rec.update(bearing_deg=e.bearing_deg, distance_m=e.distance_m, warning=e.flag)
+            out.append(rec)
+        out.sort(key=lambda d: d["distance_m"] if d["distance_m"] is not None else 99.0)
+        if camera == "front":
+            self._remember(out)
+        return out
+
+    async def _ask_vision(self, question: str, camera: str) -> str:
+        from ..cap.llm import LlmError  # noqa: PLC0415
+        from ..cap.vision import ask_vision  # noqa: PLC0415
+
+        if not question.strip():
+            raise ToolError("question must be a non-empty string")
+        jpeg = self._vision_jpeg(camera)
+        try:
+            return await asyncio.to_thread(ask_vision, self.vision, jpeg, question[:500], camera)
+        except LlmError as exc:
+            raise ToolError(f"vision model failed: {exc}") from exc
 
     def _remember(self, dets: list[dict[str, Any]]) -> None:
         """Store detections in the odometry frame; a new sighting replaces older ones of the same object."""

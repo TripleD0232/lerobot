@@ -97,6 +97,7 @@ def task_fill(slots: Any, categories: Any, cap: Any, time_limit_s: float, hfov_d
         "bearing_tol_deg": cap.guard.bearing_tol_deg,
         "distance_tol_m": cap.guard.distance_tol_m,
         "max_track_m": cap.guard.max_track_m,
+        "vision_max_calls": cap.vision.max_calls_per_run,
         "max_track_deg": round(cap.guard.max_track_deg),
         "blind_m": "0.35",   # replaced by the controller from the camera geometry
         "hfov_deg": round(hfov_deg),

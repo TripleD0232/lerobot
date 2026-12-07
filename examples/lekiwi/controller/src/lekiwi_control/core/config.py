@@ -300,6 +300,17 @@ class CapCameraConfig(BaseModel):
     yaw_deg: float = 0.0
 
 
+class CapVisionConfig(BaseModel):
+    """detect_obs_vlm() / ask_vision(): a vision model (OpenRouter) on a camera image, only when the agent
+    calls them (cap/vision.py). Paid per call."""
+
+    enabled: bool = True
+    model: str | None = None          # None: cap.llm.model
+    max_calls_per_run: int = Field(20, ge=0)
+    max_tokens: int = Field(1500, gt=0)
+    image_max_width: int = Field(640, gt=0)
+
+
 class CapConfig(BaseModel):
     """Code-as-policy controller (docs/CAP.md). Each turn the model writes one short Python program
     that calls the tools in cap/tools.py; the program runs, and its output is the next turn's input."""
@@ -319,6 +330,7 @@ class CapConfig(BaseModel):
     guard: CapGuardConfig = Field(default_factory=CapGuardConfig)
     oracle: CapOracleConfig = Field(default_factory=CapOracleConfig)
     camera: CapCameraConfig = Field(default_factory=CapCameraConfig)
+    vision: CapVisionConfig = Field(default_factory=CapVisionConfig)
     log_dir: Path | None = Path("logs/cap")  # one JSONL per run: prompts (text), replies, code, output
 
 

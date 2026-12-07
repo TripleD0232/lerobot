@@ -223,6 +223,40 @@ def test_stop_aborts_the_program(capc: TestClient) -> None:
     assert len([i for i in capc.get("/api/queue").json()["items"] if i["action_id"] == "turn"]) == n < 25
 
 
+def test_vision_tools_with_scripted_model(tmp_path: Path) -> None:
+    """detect_obs_vlm / ask_vision: boxes through the camera geometry, call limit, no API (scripted model)."""
+    import numpy as np
+
+    from lekiwi_control.cap.vision import parse_boxes
+
+    assert parse_boxes('ok: [{"label": "Screw", "box_2d": [500, 400, 600, 450], "confidence": 0.9},'
+                       ' {"label": "dog", "box_2d": [1, 1, 2, 2]}]', ["screw"]) == [
+        {"label": "screw", "conf": 0.9, "box": [0.4, 0.5, 0.45, 0.6]}]
+    with TestClient(create_app(cap_config(tmp_path, vision={"max_calls_per_run": 2}))) as c:
+        rt = c.app.state.runtime
+        vis = ScriptedLlm(['[{"label": "white bin", "box_2d": [600, 450, 900, 550], "confidence": 0.8}]',
+                           "The gripper is empty."])
+        rt.cap_vision_factory = lambda: vis
+        rt.cap_controller.frame_source = lambda cam: np.zeros((480, 640, 3), np.uint8)
+        prog = '''CONTINUE
+```python
+d = detect_obs_vlm()
+print(d[0]["label"], d[0]["kind"], d[0]["distance_m"] is not None, d[0]["bearing_deg"] is not None)
+print(ask_vision("Is the gripper holding anything?", camera="wrist"))
+try:
+    ask_vision("again?")
+except ToolError as e:
+    print("limit:", e)
+```'''
+        run(c, [prog, "FINISH"])
+        cc = rt.cap_controller
+        out = cc.transcript[0]["stdout"].splitlines()
+        assert out[0] == "white bin container True True", cc.transcript[0]
+        assert out[1] == "The gripper is empty."
+        assert out[2].startswith("limit: vision call limit reached (2 per run)")
+        assert len(vis.calls) == 2 and cc.stats["vision_calls"] == 2
+
+
 @pytest.mark.slow
 def test_cap_in_paraflex_sorts_two_items(tmp_path: Path) -> None:
     """The scripted programs above in the teammate's MuJoCo scene (real time, a few minutes): real

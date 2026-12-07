@@ -100,6 +100,9 @@ class Runtime:
         cc = self.cap_controller
         cc.cap, cc.root = config.cap, config.root
         cc.llm_factory = lambda: self.cap_llm_factory()
+        # the vision model of detect_obs_vlm / ask_vision (None: those tools raise ToolError); tests replace it
+        self.cap_vision_factory: Any = lambda: _vision_llm(config)
+        cc.vision_factory = lambda: self.cap_vision_factory()
         cc.world_factory, cc.frame_source = self._cap_world, self._cap_frame
         from .jpeg import default_jpeg_encoder  # noqa: PLC0415
 
@@ -475,3 +478,13 @@ class Runtime:
         if self.environment not in ("dummy", "paraflex"):
             raise Conflict("fault injection is available only in the dummy and paraflex environments")
         self.executor.inject(action_id, mode)
+
+
+def _vision_llm(config: AppConfig) -> Any:
+    """The vision model for detect_obs_vlm / ask_vision: cap.llm's OpenRouter client with cap.vision's model
+    and token limit; None offline (provider fake) or when disabled, so those tools raise ToolError."""
+    v, llm = config.cap.vision, config.cap.llm
+    if not v.enabled or llm.provider != "openrouter":
+        return None
+    return build_llm(llm.model_copy(update={"model": v.model or llm.model, "max_tokens": v.max_tokens,
+                                            "temperature": 0.0}), config.root)

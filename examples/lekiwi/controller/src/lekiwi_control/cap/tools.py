@@ -27,7 +27,7 @@ class ToolHost(Protocol):
 class LekiwiTools:
     """Tools of the LeKiwi sorting task. Units: metres, degrees; + angle = counter-clockwise (left)."""
 
-    NAMES = ("move_forward", "rotate", "detect_obs", "inference_vla", "get_pose",
+    NAMES = ("move_forward", "rotate", "detect_obs", "detect_obs_vlm", "ask_vision", "inference_vla", "get_pose",
              "read_memory", "write_memory", "add_note")
 
     def __init__(self, host: ToolHost) -> None:
@@ -104,6 +104,32 @@ class LekiwiTools:
             Raises ToolError if no detector is available.
         """
         return self._host.call("detect_obs", camera=camera)
+
+    def detect_obs_vlm(self, camera: str = "front") -> list:
+        """Detect the task's objects with a large vision model instead of the fast detector.
+
+        Same result format as detect_obs() (with camera="wrist": no bearing / distance, both None).
+        SLOW (several seconds) and limited to {vision_max_calls} calls per run in total with
+        ask_vision(): do NOT use it in loops or as the normal detector. Use it when detect_obs() keeps
+        missing an object you expect to be in view, labels look wrong, or results disagree.
+        Raises ToolError if no vision model is available or the limit is reached.
+        """
+        return self._host.call("detect_obs_vlm", camera=camera)
+
+    def ask_vision(self, question: str, camera: str = "front") -> str:
+        """Ask a large vision model a question about the current image; returns a short text answer.
+
+        Args:
+            question: e.g. "Is the screw still on the floor in front?", "Is the gripper holding a marker?",
+                "Which object is closest to the green box?".
+            camera: "front" or "wrist" (the wrist camera looks at the gripper).
+
+        SLOW (several seconds) and shares the limit of {vision_max_calls} calls per run with
+        detect_obs_vlm(). Use it to check situations the other tools cannot tell you about (did a
+        grasp really hold the item, is something blocking the way); never for routine positioning.
+        The answer is free text: do not parse numbers from it for driving.
+        """
+        return self._host.call("ask_vision", question=question, camera=camera)
 
     # ------------------------------------------------------------------- VLA
     def inference_vla(self, instruction: str) -> dict:
