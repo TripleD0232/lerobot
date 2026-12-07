@@ -4,7 +4,7 @@ wait until every joint is within `script.pose_tol_deg` (implementation `classica
 gripper: `pose` (the pose's own value), `hold` (keep the observed value, minus
 `gripper_hold_offset` toward closed), `open`, `close`. The base is held at zero meanwhile.
 Poses (core.config.ARM_POSES) are in real-calibration degrees: home = the real rest pose,
-carry = the teammate's TRAVEL_POSE. On the real robot this needs `real.motion.arm_enabled`
+carry = elbow 70 / wrist 40 (wrist camera ahead; tuned on the real robot). On the real robot this needs `real.motion.arm_enabled`
 (the backend limits every joint target to `arm_max_step_deg` from the observed position).
 """
 

@@ -173,10 +173,12 @@ ARM_KEYS = ("arm_shoulder_pan.pos", "arm_shoulder_lift.pos", "arm_elbow_flex.pos
             "arm_wrist_flex.pos", "arm_wrist_roll.pos")
 # Degrees of the real arm calibration (dataset units), from the teammate's sim (paraflex_sim):
 #   home  = the real rest pose (paraflex.yaml arm_start, median of the real set; the VLA demos start and end there)
-#   carry = nav_box.TRAVEL_POSE (elbow and wrist folded up: the gripper leaves the front image while driving)
+#   carry = held while driving (see below; was nav_box.TRAVEL_POSE)
 ARM_POSES: dict[str, dict[str, float]] = {
     "home": dict(zip(ARM_KEYS, (-4.70, -103.78, 96.44, 77.62, 8.83), strict=True)) | {"arm_gripper.pos": 2.02},
-    "carry": dict(zip(ARM_KEYS, (-4.7, -103.8, 40.0, 0.0, 8.8), strict=True)) | {"arm_gripper.pos": 2.02},
+    # carry: lower than the old TRAVEL_POSE (elbow 40, wrist 0), wrist camera looking ahead; chosen on the real
+    # robot 2026-12-07 (logs/arm_carry_193608_*.jpg: front camera unobstructed)
+    "carry": dict(zip(ARM_KEYS, (-4.7, -103.8, 70.0, 40.0, 8.8), strict=True)) | {"arm_gripper.pos": 2.02},
 }
 
 
