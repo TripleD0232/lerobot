@@ -190,7 +190,8 @@ class VlaRunConfig(BaseModel):
     still_s: float = Field(2.0, gt=0)             # done: no joint moved more than still_tol_deg over this long...
     still_tol_deg: float = Field(1.5, gt=0)       # ...(servo noise allowance)...
     home_tol_deg: float = Field(15.0, gt=0)       # ...and every joint within this of home
-    attempt_timeout_s: float = Field(15.0, gt=0)  # not done by then: near home -> done, else arm home + run again
+    attempt_timeout_s: float = Field(20.0, gt=0)  # not done by then: near home -> done, else arm home + run again
+                                                  # (demo episodes up to 20.8 s, 90% under 18.7 s)
     max_attempts: int = Field(3, ge=1)            # VLA runs per pick / place, the first included
     gripper_empty_max: float = Field(4.0, ge=0)   # after pick: at or below = closed on nothing (rest 2.0; real cube 7.3-8.6)
     gripper_open_min: float = Field(40.0, ge=0)   # place: released if the gripper reached this during the run
