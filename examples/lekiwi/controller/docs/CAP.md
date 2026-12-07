@@ -83,7 +83,27 @@ python scripts/run_mission.py --env paraflex --mission cap_sort --llm fake --rep
 export OPENROUTER_API_KEY=...            # or cap.llm.api_key_file in configs/local.yaml
 python scripts/run_mission.py --env paraflex --mission cap_sort --llm openrouter --model <model-id>
 # dashboard: Controller cap -> mission cap_sort -> Start (uses cap.llm from the config)
+python scripts/checks/check_config.py    # free: model, key, camera, prompt, detector health
+python scripts/checks/show_prompt.py     # free: the full prompt -> outputs/cap_prompt.md
 ```
+
+### Detector service (2026-12-07)
+
+`detect_obs()` takes its boxes from `cap.detector.source`: `oracle` (sim / dummy ground truth, the
+default) or `service`. The service is `scripts/detector_service.py`, which runs a YOLO model on the
+GPU host (lab server now, Jetson Thor later). It listens on localhost only; reach it through an SSH
+tunnel and set `cap.detector.url` in `configs/local.yaml`. The boxes go through the same camera
+geometry as the oracle's. Overlapping boxes with different labels are reduced to the most confident one.
+
+- **Freshness:** every robot step (drive, turn, arm, VLA) marks a motion. The next detection waits
+  for a frame taken at least `cap.detector.settle_s` after the motion ended. With no motion since
+  the last detection, that detection is returned again without a new call.
+- **Size check:** off. Items are long and lie in any orientation, and the container sizes in
+  `cap.oracle` are stand-ins. A sim run with the YOLO service flagged every sighting because of them.
+- **Sim only:** a real detector's sighting has no object name. The mock VLA needs one, so it gets the
+  nearest ground-truth object of that category.
+- **Result (sim):** the scripted agent sorted 2/2 items in paraflex with the YOLO11s fine-tuned on sim
+  renders (15 ms per detection; 143 s; one screw grasp missed, then retried). This is sim only.
 
 ## Open
 

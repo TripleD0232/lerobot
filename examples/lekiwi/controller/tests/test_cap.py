@@ -257,6 +257,84 @@ except ToolError as e:
         assert len(vis.calls) == 2 and cc.stats["vision_calls"] == 2
 
 
+def test_detector_service_source_caches_until_motion(tmp_path: Path) -> None:
+    """cap.detector.source = service: real HTTP client against a fake service; one call per robot pose,
+    a new (settled) frame after motion, overlapping labels reduced to the best one, unknown labels dropped."""
+    import http.server
+    import threading
+
+    import numpy as np
+
+    calls: list[float] = []
+
+    class Fake(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            calls.append(time.monotonic())
+            body = json.dumps({"model": "fake", "ms": 1.0, "dets": [
+                {"label": "white bin", "conf": 0.9, "box": [0.45, 0.6, 0.55, 0.9]},
+                {"label": "green box", "conf": 0.4, "box": [0.45, 0.6, 0.55, 0.9]},
+                {"label": "dog", "conf": 0.9, "box": [0.1, 0.6, 0.2, 0.7]}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a: object) -> None:
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        cfg = cap_config(tmp_path, detector={"source": "service", "url": f"http://127.0.0.1:{srv.server_port}",
+                                             "settle_s": 0.2})
+        with TestClient(create_app(cfg)) as c:
+            cc = c.app.state.runtime.cap_controller
+            cc.frame_timed = lambda cam: (np.zeros((480, 640, 3), np.uint8), cc.clock())
+            prog = '''CONTINUE
+```python
+a = detect_obs()
+b = detect_obs()
+rotate(10)
+d = detect_obs()
+print([x["label"] for x in a], a[0]["distance_m"] is not None, a == b, len(d))
+```'''
+            run(c, [prog, "FINISH"])
+            t = cc.transcript[0]
+            assert t["stdout"].strip() == "['white bin'] True True 1", t
+            # turn 1's observation detected once; the program's first call reused it, the second too (no
+            # motion); after rotate() one more call
+            assert len(calls) == 2, calls
+    finally:
+        srv.shutdown()
+
+
+def test_detector_service_app() -> None:
+    import io
+
+    from PIL import Image
+
+    sys_path = str(REPO / "scripts")
+    import sys
+
+    sys.path.insert(0, sys_path)
+    try:
+        from detector_service import create_app as service_app
+    finally:
+        sys.path.remove(sys_path)
+    seen = []
+    app = service_app(lambda img, conf: seen.append((img.size, conf)) or [
+        {"label": "screw", "conf": 0.8, "box": [0.1, 0.2, 0.3, 0.4]}], "fake.pt", ["screw"])
+    buf = io.BytesIO()
+    Image.new("RGB", (640, 480)).save(buf, "JPEG")
+    with TestClient(app) as s:
+        assert s.get("/health").json() == {"ok": True, "model": "fake.pt", "classes": ["screw"]}
+        r = s.post("/detect?conf=0.4", content=buf.getvalue()).json()
+        assert r["dets"][0]["label"] == "screw" and r["width"] == 640 and seen == [((640, 480), 0.4)]
+        assert s.post("/detect", content=b"not a jpeg").status_code == 400
+
+
 @pytest.mark.slow
 def test_cap_in_paraflex_sorts_two_items(tmp_path: Path) -> None:
     """The scripted programs above in the teammate's MuJoCo scene (real time, a few minutes): real

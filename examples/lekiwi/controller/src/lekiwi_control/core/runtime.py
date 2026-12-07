@@ -104,6 +104,7 @@ class Runtime:
         self.cap_vision_factory: Any = lambda: _vision_llm(config)
         cc.vision_factory = lambda: self.cap_vision_factory()
         cc.world_factory, cc.frame_source = self._cap_world, self._cap_frame
+        cc.frame_timed, cc.clock = self._cap_frame_timed, self._cap_clock
         from .jpeg import default_jpeg_encoder  # noqa: PLC0415
 
         cc.jpeg = default_jpeg_encoder()[0]
@@ -272,6 +273,25 @@ class Runtime:
 
             return ParaflexCapWorld(self.paraflex_backend(), self.slots)
         return None
+
+    def _cap_frame_timed(self, camera: str) -> tuple[Any, float] | None:
+        """(latest RGB frame of `camera`, its arrival time on the backend clock), or None."""
+        if self.environment not in OBSERVED_ENVIRONMENTS or camera not in self.camera_names():
+            return None
+        b = self.observed_backend(self.environment)
+        return b.latest_frame(camera) if b.is_open else None
+
+    def _cap_clock(self) -> float:
+        """The clock frame times are stamped with (backend clock; monotonic by default)."""
+        if self.environment in OBSERVED_ENVIRONMENTS:
+            b = self.observed_backend(self.environment)
+            now = getattr(b, "now", None)
+            if now is not None:
+                return float(now())
+            clock = getattr(b, "_clock", None)
+            if clock is not None:
+                return float(clock())
+        return time.monotonic()
 
     def _cap_frame(self, camera: str) -> Any:
         """Latest RGB frame of `camera` for the CaP prompt, or None."""

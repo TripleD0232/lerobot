@@ -41,6 +41,37 @@ def report_cost(llm: OpenRouterLlm) -> None:
           f"cost US$ {llm.total_cost:.5f}")
 
 
+def build_prompt(cfg, gt: dict | None = None) -> tuple[str, str]:
+    """(system prompt, first user message) exactly as the CaP controller renders them, with the real camera's
+    FOV and blind zone (cap.camera) and, if `gt` (a saved frame's ground truth) is given, its objects as the
+    first observation's detections."""
+    import math  # noqa: PLC0415
+
+    from lekiwi_control.cap.geometry import CameraGeometry  # noqa: PLC0415
+    from lekiwi_control.cap.prompts import CapPrompts, format_observation, task_fill  # noqa: PLC0415
+    from lekiwi_control.navigation.slots import SlotTable  # noqa: PLC0415
+    from lekiwi_control.perception.detections import CategoryMap  # noqa: PLC0415
+
+    cats = CategoryMap.load(cfg.resolve(cfg.paths.categories))
+    slots = SlotTable.load(cfg.resolve(cfg.paths.slots), cats)
+    cam = CameraGeometry.from_config(cfg.cap.camera)
+    limit = float(getattr(cfg.task, "time_limit_s", 600.0))
+    fill = task_fill(slots, cats, cfg.cap, limit, math.degrees(2 * math.atan(cam.width / 2 / cam.fx)))
+    near = cam.floor_point(cam.cx, cam.height - 1)
+    fill["blind_m"] = f"{float(math.hypot(*near)):.2f}" if near is not None else "?"
+    prompts = CapPrompts(cfg.resolve(cfg.cap.prompts_dir), cfg.cap.task)
+    totals: dict[str, int] = {}
+    for s in slots.items():
+        totals[s.category] = totals.get(s.category, 0) + 1
+    dets = [] if gt is None else [
+        {"label": o["label"], "category": o["category"], "kind": o["kind"], "bearing_deg": round(o["bearing_deg"], 1),
+         "distance_m": round(o["distance_m"], 3), "conf": 1.0, "box": o["box"], "warning": None}
+        for o in gt["objects"] if o["box"]]
+    obs = format_observation(limit, limit, {"x": 0.0, "y": 0.0, "heading_deg": 0.0}, None,
+                             {"placed": {c: 0 for c in totals}, "total": totals}, dets, "(empty)")
+    return prompts.system(fill), prompts.first_turn(obs)
+
+
 def frame(name: str, camera: str = "front", frames: Path | None = None) -> tuple[bytes, dict]:
     """A saved sim frame (capture_sim_frames.py) as JPEG bytes + its ground truth."""
     d = frames or ROOT / "outputs" / "frames"

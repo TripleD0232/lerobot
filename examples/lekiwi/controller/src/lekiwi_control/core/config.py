@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field
@@ -300,6 +300,22 @@ class CapCameraConfig(BaseModel):
     yaw_deg: float = 0.0
 
 
+class CapDetectorConfig(BaseModel):
+    """Where detect_obs() gets its boxes. oracle: sim / dummy ground truth (no images). service: the YOLO
+    detector service (scripts/detector_service.py) on the newest front frame; its address goes in
+    configs/local.yaml (usually an SSH tunnel to the GPU host)."""
+
+    source: Literal["oracle", "service"] = "oracle"
+    url: str | None = None
+    timeout_s: float = Field(5.0, gt=0)
+    conf: float = Field(0.35, ge=0.0, le=1.0)
+    xnms_iou: float = Field(0.5, ge=0.0, le=1.0)     # overlapping boxes of different labels: keep the best
+    # Freshness: after any robot motion (drive, turn, arm), wait for a frame taken at least `settle_s` after the
+    # motion ended; with no motion since the last detection, return that detection again (no new call).
+    settle_s: float = Field(0.3, ge=0.0)
+    frame_timeout_s: float = Field(3.0, gt=0)
+
+
 class CapVisionConfig(BaseModel):
     """detect_obs_vlm() / ask_vision(): a vision model (OpenRouter) on a camera image, only when the agent
     calls them (cap/vision.py). Paid per call."""
@@ -331,6 +347,7 @@ class CapConfig(BaseModel):
     oracle: CapOracleConfig = Field(default_factory=CapOracleConfig)
     camera: CapCameraConfig = Field(default_factory=CapCameraConfig)
     vision: CapVisionConfig = Field(default_factory=CapVisionConfig)
+    detector: CapDetectorConfig = Field(default_factory=CapDetectorConfig)
     log_dir: Path | None = Path("logs/cap")  # one JSONL per run: prompts (text), replies, code, output
 
 

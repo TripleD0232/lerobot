@@ -49,6 +49,12 @@ class CapController(ScriptController):
         self.world_factory: Callable[[str], Any] | None = None   # environment -> ground-truth world or None
         self.frame_source: Callable[[str], Any] | None = None    # camera -> RGB frame or None
         self.vision_factory: Callable[[], Any] | None = None     # -> vision LlmClient or None
+        self.frame_timed: Callable[[str], Any] | None = None     # camera -> (frame, t) or None
+        self.clock: Callable[[], float] = time.monotonic           # the clock of those t
+        self.detector: Any = None                                 # cap.detector_client.DetectorClient (source service)
+        self._motion_seq = 0                                      # +1 after every queued robot step
+        self._motion_end_t = float("-inf")
+        self._det_cache: tuple[int, list[dict[str, Any]]] | None = None
         self.vision: Any = None
         self._vision_calls = 0
         self.jpeg: Any = None                                    # encoder(frame, quality, max_width) -> bytes
@@ -89,6 +95,14 @@ class CapController(ScriptController):
             self.llm = self.llm_factory()
             self.vision = self.vision_factory() if self.vision_factory is not None and self.cap.vision.enabled else None
             self._vision_calls = 0
+            dc = self.cap.detector
+            if dc.source == "service" and dc.url:
+                from ..cap.detector_client import DetectorClient  # noqa: PLC0415
+
+                self.detector = DetectorClient(dc.url, dc.timeout_s)
+            else:
+                self.detector = None
+            self._motion_seq, self._motion_end_t, self._det_cache = 0, float("-inf"), None
         except (LlmError, OSError, ValueError) as exc:
             raise Conflict(f"CaP: no language model: {exc}") from exc
         self.s = self._session_factory()
@@ -240,10 +254,73 @@ class CapController(ScriptController):
             x, y, yaw = o.x, o.y, o.yaw
         return {"x": round(x, 3), "y": round(y, 3), "heading_deg": round(math.degrees(yaw), 1)}
 
-    def _detect(self) -> list[dict[str, Any]]:
-        if self.world is None:
-            raise ToolError(f"no detector in environment {self.s.environment if self.s else '?'} yet")
-        self._dets = oracle_detect(self.world.visible_objects(), self.camera, self.cap.oracle, self._rng)
+    async def _step(self, *args: Any, **kwargs: Any) -> Any:
+        """Every robot step (drive, turn, arm, VLA) goes through here: mark the motion for frame freshness."""
+        try:
+            return await super()._step(*args, **kwargs)
+        finally:
+            self._motion_seq += 1
+            self._motion_end_t = self.clock()
+
+    async def _fresh_frame(self, camera: str) -> Any:
+        """The first frame taken at least cap.detector.settle_s after the last motion ended (robot at rest)."""
+        dc = self.cap.detector
+        need = self._motion_end_t + dc.settle_s
+        deadline = time.monotonic() + dc.frame_timeout_s
+        while True:
+            got = self.frame_timed(camera) if self.frame_timed is not None else None
+            if got is not None and got[1] >= need:
+                return got[0]
+            if time.monotonic() > deadline:
+                raise ToolError(f"no fresh {camera} camera frame after the last motion (camera stalled?)")
+            await asyncio.sleep(0.05)
+
+    async def _detect_service(self) -> list[dict[str, Any]]:
+        from ..cap.detector_client import DetectorError  # noqa: PLC0415
+        from ..cap.geometry import estimate  # noqa: PLC0415
+
+        if self.detector is None:
+            raise ToolError("detector service not configured (cap.detector.url in configs/local.yaml)")
+        if self._det_cache is not None and self._det_cache[0] == self._motion_seq:
+            return [dict(d) for d in self._det_cache[1]]   # nothing moved since: same answer, no new call
+        seq = self._motion_seq
+        frame = await self._fresh_frame("front")
+        jpeg = await asyncio.to_thread(self.jpeg, frame, 90, None)
+        dc = self.cap.detector
+        try:
+            out = await asyncio.to_thread(self.detector.detect, jpeg, dc.conf)
+        except DetectorError as exc:
+            raise ToolError(str(exc)) from exc
+        self.stats["detector_ms"] = out.get("ms")
+        info: dict[str, tuple[str, str]] = {}
+        for s in self.slots.seats:
+            info.setdefault(s.label, (s.category, "container" if s.kind == "home" else "item"))
+        raw = sorted((d for d in out["dets"] if d.get("label") in info), key=lambda d: -float(d["conf"]))
+        keep: list[dict[str, Any]] = []
+        for d in raw:   # overlapping boxes with different labels: one object, keep the most confident label
+            if all(_iou(d["box"], k["box"]) < dc.xnms_iou for k in keep):
+                keep.append(d)
+        dets = []
+        for d in keep:
+            category, kind = info[d["label"]]
+            r = (self.cap.oracle.container_size if kind == "container"
+                 else self.cap.oracle.size_by_category.get(category, (0.01, 0.02)))[0]
+            e = estimate(tuple(d["box"]), self.camera, _size_for_check(kind, r))
+            dets.append({"label": d["label"], "category": category, "kind": kind, "bearing_deg": e.bearing_deg,
+                         "distance_m": e.distance_m, "conf": round(float(d["conf"]), 3),
+                         "box": [round(float(v), 3) for v in d["box"]], "warning": e.flag})
+        dets.sort(key=lambda d: d["distance_m"] if d["distance_m"] is not None else 99.0)
+        self._det_cache = (seq, [dict(d) for d in dets])
+        return dets
+
+    async def _detect(self) -> list[dict[str, Any]]:
+        if self.cap.detector.source == "service":
+            self._dets = await self._detect_service()
+        else:
+            if self.world is None:
+                raise ToolError(f"no detector in environment {self.s.environment if self.s else '?'} "
+                                "(set cap.detector.source: service)")
+            self._dets = oracle_detect(self.world.visible_objects(), self.camera, self.cap.oracle, self._rng)
         self._remember(self._dets)
         public = [{k: v for k, v in d.items() if not k.startswith("_")} for d in self._dets]
         assert self.memory is not None
@@ -256,7 +333,7 @@ class CapController(ScriptController):
         self.memory.data["pose"] = pose
         left = max(0.0, self.cfg.time_limit_s - (self._now() - self._t0))
         try:
-            dets: list[dict[str, Any]] | str = self._detect()
+            dets: list[dict[str, Any]] | str = await self._detect()
         except ToolError as exc:
             dets = str(exc)
         return format_observation(left, self.cfg.time_limit_s, pose, self.memory.data["holding"],
@@ -321,7 +398,7 @@ class CapController(ScriptController):
         if name == "detect_obs":
             if kw.get("camera", "front") != "front":
                 raise ToolError("only camera='front' has detections for now")
-            return self._detect()
+            return await self._detect()
         if name == "detect_obs_vlm":
             return await self._vlm_detect(str(kw.get("camera", "front")))
         if name == "ask_vision":
@@ -390,7 +467,7 @@ class CapController(ScriptController):
         want = (self.slots.standoff_by_category.get(category, self.slots.pick_standoff_m) if kind == "item"
                 else self.slots.place_standoff_m)
         try:
-            self._detect()
+            await self._detect()
         except ToolError as exc:
             return self._refuse(f"cannot check the target: {exc}")
         g = self.cap.guard
@@ -407,7 +484,7 @@ class CapController(ScriptController):
                                 f"(last seen, tracked by odometry); need bearing within +-{g.bearing_tol_deg} deg and "
                                 f"distance {want:.3f} +-{g.distance_tol_m} m (move {best['distance_m'] - want:+.3f} m)")
         if action == "pick":
-            item_id = best.get("_gt") or f"{category}-{self.stats['picks'] + 1}"
+            item_id = best.get("_gt") or self._sim_object_id(best, kind, category) or f"{category}-{self.stats['picks'] + 1}"
             await self._arm("home", "pose", f"before the pick: arm to the VLA start pose")
             self.stats["picks"] += 1
             r = await self._step(f"TURN {self.turn}: pick", "pick", {"item_id": item_id, "category": category},
@@ -475,7 +552,7 @@ class CapController(ScriptController):
             if camera == "front" and self.camera is not None:
                 r = (self.cap.oracle.container_size if kind == "container"
                      else self.cap.oracle.size_by_category.get(category, (0.01, 0.02)))[0]
-                e = estimate(tuple(d["box"]), self.camera, (2 * r, 2 * r))
+                e = estimate(tuple(d["box"]), self.camera, _size_for_check(kind, r))
                 rec.update(bearing_deg=e.bearing_deg, distance_m=e.distance_m, warning=e.flag)
             out.append(rec)
         out.sort(key=lambda d: d["distance_m"] if d["distance_m"] is not None else 99.0)
@@ -494,6 +571,19 @@ class CapController(ScriptController):
             return await asyncio.to_thread(ask_vision, self.vision, jpeg, question[:500], camera)
         except LlmError as exc:
             raise ToolError(f"vision model failed: {exc}") from exc
+
+    def _sim_object_id(self, sighting: dict[str, Any], kind: str, category: str) -> str | None:
+        """SIM ONLY: the mock VLA attaches a named object; a real detector's sighting has no name, so take the
+        ground-truth object of this kind/category nearest to where the sighting points. None off-sim."""
+        if self.world is None or isinstance(self.world, DummyCapWorld) or sighting.get("distance_m") is None:
+            return None
+        b = math.radians(sighting["bearing_deg"])
+        sx, sy = sighting["distance_m"] * math.cos(b), sighting["distance_m"] * math.sin(b)
+        objs = [o for o in self.world.visible_objects() if o.kind == kind and o.category == category]
+        if not objs:
+            return None
+        o = min(objs, key=lambda o: math.hypot(o.x - sx, o.y - sy))
+        return o.id if math.hypot(o.x - sx, o.y - sy) < 0.15 else None
 
     def _remember(self, dets: list[dict[str, Any]]) -> None:
         """Store detections in the odometry frame; a new sighting replaces older ones of the same object."""
@@ -564,6 +654,23 @@ def _number(v: Any, name: str) -> float:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
         raise ToolError(f"{name} must be a finite number, got {v!r}")
     return float(v)
+
+
+def _iou(a: Any, b: Any) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _size_for_check(kind: str, radius: float) -> tuple[float, float]:
+    """(width, depth) for cap.geometry.estimate. Width 0 = no size check. Items (markers, tools, screws) are
+    long and lie in any orientation, so their box width says nothing about distance; for containers the
+    size check needs measured widths, and cap.oracle's sizes are stand-ins (a sim run with the YOLO
+    service flagged every white-bin sighting). Off until real sizes are configured; depth (half of it is
+    added to the floor-projected distance) still comes from cap.oracle."""
+    return (0.0, 2 * radius)
 
 
 def _err(item: Any) -> str:
